@@ -48,6 +48,7 @@ HTML = r"""<!doctype html>
   --red: #ff2a1f;
   --needle: #202124;
   --font-ui: "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --ui-scale: 1;
 }
 :root.dark {
   color-scheme: dark;
@@ -61,7 +62,7 @@ HTML = r"""<!doctype html>
   --needle: #f2f3f5;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; width: 100%; min-height: 100%; background: var(--bg); }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); }
 body {
   overflow: hidden;
   font-family: var(--font-ui);
@@ -69,12 +70,13 @@ body {
 }
 button { font: inherit; color: inherit; }
 .app {
-  width: 100vw;
-  height: 100vh;
-  min-width: 1024px;
-  min-height: 640px;
+  width: 1280px;
+  height: 800px;
+  overflow: hidden;
   display: grid;
   grid-template-columns: 126px 1fr;
+  transform: scale(var(--ui-scale));
+  transform-origin: top left;
   background:
     radial-gradient(circle at 56% 45%, rgba(255,255,255,.95), transparent 25rem),
     linear-gradient(120deg, rgba(255,255,255,.76), rgba(229,231,235,.48)),
@@ -122,7 +124,7 @@ button { font: inherit; color: inherit; }
 .nav-btn svg { width: 42px; height: 42px; stroke: #74767c; }
 .nav-btn.active svg { stroke: #101113; }
 :root.dark .nav-btn.active svg { stroke: #f5f6f8; }
-.content { position: relative; height: 100%; padding: 44px 39px 30px 78px; }
+.content { position: relative; height: 100%; overflow: hidden; padding: 44px 39px 30px 78px; }
 .screen { display: none; height: 100%; }
 .screen.active { display: block; }
 .screen.dashboard.active { display: grid; }
@@ -229,20 +231,6 @@ button { font: inherit; color: inherit; }
 .placeholder { height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 36px; }
 .status-line { display: none; }
 .status-line.live { color: #25a45a; }
-@media (max-width: 1100px), (max-height: 700px) {
-  body { overflow: auto; }
-  .app { min-width: 0; min-height: 0; grid-template-columns: 96px 1fr; }
-  .sidebar { padding: 82px 12px 24px; gap: 24px; }
-  .nav-btn { width: 72px; height: 72px; }
-  .content { padding: 34px 26px 24px 42px; }
-  .dashboard { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; row-gap: 20px; }
-  .time { position: static; font-size: 72px; }
-  .cards { position: static; padding-top: 0; }
-  .info-card { width: min(100%, 414px); }
-  .gauge-zone { position: static; width: 360px; height: 360px; padding-top: 0; }
-  .gauge { min-width: 360px; min-height: 360px; width: 360px; height: 360px; }
-  .warning { position: static; grid-column: 1; grid-row: auto; }
-}
 </style>
 </head>
 <body>
@@ -337,6 +325,9 @@ function setScreen(id) {
 }
 document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => setScreen(btn.dataset.screen)));
 document.getElementById('theme').addEventListener('click', () => root.classList.toggle('dark'));
+function fitViewport() {
+  root.style.setProperty('--ui-scale', Math.min(window.innerWidth / 1280, window.innerHeight / 800, 1));
+}
 function updateClock() {
   const now = new Date();
   let h = now.getHours();
@@ -360,6 +351,8 @@ function update(data) {
 }
 setupGauge();
 update({rpm: 0, seen: false});
+fitViewport();
+window.addEventListener('resize', fitViewport);
 updateClock();
 setInterval(updateClock, 1000);
 const es = new EventSource('/events');
