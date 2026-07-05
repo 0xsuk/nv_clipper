@@ -30,7 +30,7 @@ stop_event = threading.Event()
 
 
 HTML = r"""<!doctype html>
-<html lang="ja">
+<html lang="ja" class="dark">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -227,7 +227,7 @@ button { font: inherit; color: inherit; }
 .warning .divider { height: 44px; background: rgba(255,42,31,.13); }
 .warning span { padding-left: 25px; }
 .placeholder { height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 36px; }
-.status-line { position: absolute; left: 0; bottom: -22px; width: 100%; text-align: center; color: var(--muted); font-size: 12px; }
+.status-line { display: none; }
 .status-line.live { color: #25a45a; }
 @media (max-width: 1100px), (max-height: 700px) {
   body { overflow: auto; }
