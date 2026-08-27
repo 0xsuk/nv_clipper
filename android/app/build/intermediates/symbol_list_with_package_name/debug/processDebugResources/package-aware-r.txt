@@ -1,4 +1,0 @@
-com.nvclipper.android
-string app_name
-style AppTheme
-xml device_filter
