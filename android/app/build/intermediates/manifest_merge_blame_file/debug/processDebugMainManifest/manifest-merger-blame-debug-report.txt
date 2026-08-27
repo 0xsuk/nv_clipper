@@ -1,0 +1,65 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.nvclipper.android"
+4    android:versionCode="1"
+5    android:versionName="0.1.0-step1" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="35" />
+10
+11    <uses-feature
+11-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:2:5-86
+12        android:name="android.hardware.usb.host"
+12-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:2:19-59
+13        android:required="true" />
+13-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:2:60-83
+14
+15    <application
+15-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:4:5-24:19
+16        android:allowBackup="false"
+16-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:5:9-36
+17        android:debuggable="true"
+18        android:extractNativeLibs="false"
+19        android:label="@string/app_name"
+19-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:6:9-41
+20        android:supportsRtl="true"
+20-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:7:9-35
+21        android:testOnly="true"
+22        android:theme="@style/AppTheme" >
+22-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:8:9-40
+23        <activity
+23-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:9:9-23:20
+24            android:name="com.nvclipper.android.MainActivity"
+24-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:10:13-41
+25            android:exported="true"
+25-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:11:13-36
+26            android:screenOrientation="portrait" >
+26-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:12:13-49
+27            <intent-filter>
+27-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:13:13-16:29
+28                <action android:name="android.intent.action.MAIN" />
+28-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:14:17-69
+28-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:14:25-66
+29
+30                <category android:name="android.intent.category.LAUNCHER" />
+30-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:15:17-77
+30-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:15:27-74
+31            </intent-filter>
+32            <intent-filter>
+32-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:17:13-19:29
+33                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+33-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:18:17-90
+33-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:18:25-87
+34            </intent-filter>
+35
+36            <meta-data
+36-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:20:13-22:57
+37                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+37-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:21:17-79
+38                android:resource="@xml/device_filter" />
+38-->/home/null/code/nv_clipper/android/app/src/main/AndroidManifest.xml:22:17-54
+39        </activity>
+40    </application>
+41
+42</manifest>

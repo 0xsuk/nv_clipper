@@ -13,6 +13,7 @@ HOST = "0.0.0.0"
 PORT = 8080
 MAX_RPM = 8000
 RPM_IDS = (0x124, 0x13F)
+PARKING_BRAKE_ID = 0x3D0
 
 state = {
     "rpm": 0,
@@ -22,6 +23,7 @@ state = {
     "frames": {},
     "age_ms": None,
     "seen": False,
+    "parking_brake": None,
     "updated_at": 0.0,
     "socket_error": None,
 }
@@ -157,12 +159,12 @@ button { font: inherit; color: inherit; }
 .date-line { margin: 0 0 16px 4px; color: var(--muted); font-size: 20px; font-weight: 320; letter-spacing: .02em; }
 #clock-main { font-size: 100px; letter-spacing: -3px; font-weight: 560; }
 #clock-ampm { margin-left: 27px; color: var(--muted); font-size: 31px; letter-spacing: 0; font-weight: 320; }
-.cards { position: absolute; left: 0; top: 217px; display: flex; flex-direction: column; gap: 20px; }
+.cards { position: absolute; left: 0; top: 207px; display: flex; flex-direction: column; gap: 14px; }
 .info-card {
   width: 414px;
-  height: 149px;
+  height: 100px;
   display: grid;
-  grid-template-columns: 132px 1px 1fr;
+  grid-template-columns: 100px 1px 1fr;
   align-items: center;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -170,15 +172,17 @@ button { font: inherit; color: inherit; }
   box-shadow: var(--shadow);
   backdrop-filter: blur(14px);
 }
-.info-icon { display: grid; place-items: center; width: 90px; height: 90px; margin-left: 22px; border-radius: 999px; background: rgba(128, 132, 140, .08); }
-.info-icon svg { width: 48px; height: 48px; stroke: #6f7177; }
+.info-icon { display: grid; place-items: center; width: 68px; height: 68px; margin-left: 18px; border-radius: 999px; background: rgba(128, 132, 140, .08); }
+.info-icon svg { width: 39px; height: 39px; stroke: #6f7177; }
 .info-icon.red svg { stroke: var(--red); }
-.divider { height: 74px; width: 1px; background: var(--line); }
+.info-icon.active svg { stroke: var(--red); }
+.divider { height: 54px; width: 1px; background: var(--line); }
 .card-copy { padding-left: 27px; }
 .card-label { color: var(--muted); font-size: 17px; font-weight: 360; text-transform: uppercase; }
-.fuel-value { margin-top: 10px; font-size: 58px; line-height: .9; letter-spacing: -2px; font-weight: 500; }
+.fuel-value { margin-top: 8px; font-size: 48px; line-height: .9; letter-spacing: -2px; font-weight: 500; }
 .fuel-value small { color: var(--muted); font-size: 25px; letter-spacing: 0; margin-left: 6px; }
 .light-state { display: none; }
+.state-value { display: none; }
 .gauge-zone { position: absolute; left: 482px; top: 60px; width: 480px; height: 480px; display: grid; place-items: center; }
 .gauge {
   position: relative;
@@ -255,6 +259,11 @@ button { font: inherit; color: inherit; }
           <div class="info-icon red"><svg viewBox="0 0 48 48" fill="none" stroke-width="3" stroke-linecap="round"><path d="M24 16h8a10 10 0 0 1 0 20h-8z"/><path d="M16 17h-5M16 24H8M16 31h-5"/></svg></div>
           <div class="divider"></div>
           <div class="card-copy"><div class="card-label">Headlights</div><div id="lights" class="light-state"></div></div>
+        </div>
+        <div class="info-card">
+          <div id="parking-icon" class="info-icon"><svg viewBox="0 0 48 48" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="15"/><path d="M21 32V16h7a5 5 0 0 1 0 10h-7"/><path d="M8 15a22 22 0 0 0 0 18M40 15a22 22 0 0 1 0 18"/></svg></div>
+          <div class="divider"></div>
+          <div class="card-copy"><div class="card-label">Parking Brake</div><div id="parking-brake" class="state-value">--</div></div>
         </div>
       </div>
       <div class="gauge-zone">
@@ -348,6 +357,10 @@ function update(data) {
   const status = document.getElementById('status-line');
   status.classList.toggle('live', live);
   status.textContent = live ? `${data.source || 'CAN'} ${Math.round(rpm)} rpm` : (data.socket_error || 'WAITING CAN');
+  const parking = document.getElementById('parking-brake');
+  const parkingIcon = document.getElementById('parking-icon');
+  const brake = data.parking_brake;
+  parkingIcon.classList.toggle('active', brake === true);
 }
 setupGauge();
 update({rpm: 0, seen: false});
@@ -371,12 +384,23 @@ def decode_rpm(can_id, data):
     return raw / 4, raw
 
 
+def decode_parking_brake(can_id, data):
+    if can_id != PARKING_BRAKE_ID or len(data) < 2:
+        return None
+    if data[1] == 0x40:
+        return True
+    if data[1] == 0x00:
+        return False
+    return None
+
+
 def can_reader():
     while not stop_event.is_set():
         sock = None
         try:
             sock = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
-            filters = b"".join(struct.pack("=II", can_id, socket.CAN_SFF_MASK) for can_id in RPM_IDS)
+            can_ids = (*RPM_IDS, PARKING_BRAKE_ID)
+            filters = b"".join(struct.pack("=II", can_id, socket.CAN_SFF_MASK) for can_id in can_ids)
             sock.setsockopt(socket.SOL_CAN_RAW, socket.CAN_RAW_FILTER, filters)
             sock.settimeout(0.2)
             sock.bind((CAN_IFACE,))
@@ -390,6 +414,14 @@ def can_reader():
                 can_id, dlc, payload = struct.unpack("=IB3x8s", frame)
                 can_id &= socket.CAN_SFF_MASK
                 data = payload[:dlc]
+                parking_brake = decode_parking_brake(can_id, data)
+                if parking_brake is not None:
+                    with lock:
+                        frames = dict(state["frames"])
+                        frames[f"{can_id:03X}"] = " ".join(f"{b:02X}" for b in data)
+                        state["frames"] = frames
+                        state["parking_brake"] = parking_brake
+                    continue
                 decoded = decode_rpm(can_id, data)
                 if decoded is None:
                     continue

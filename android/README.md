@@ -1,0 +1,112 @@
+# NV Clipper Android
+
+Android app for running the NV Clipper CAN dashboard directly on a Pixel 9a with an SLCAN/serial USB-CAN adapter.
+
+## Current Scope
+
+Implemented:
+
+- Detect USB-CAN adapter from Android USB Host
+- Request Android USB permission
+- Open USB serial port
+- Initialize SLCAN at 500kbps with `C\r`, `S6\r`, `O\r`
+- Read SLCAN frames from the adapter
+- Decode RPM from CAN IDs `0x124` and `0x13F`
+- Prefer `0x124`, with `0x13F` fallback if primary data is stale
+- Decode parking brake from CAN ID `0x3D0`, byte 1: `0x40` is ON, `0x00` is OFF
+- Show a portrait dashboard with the same visual tone as the existing Python/Web UI
+- Keep screen awake and lock orientation to portrait
+
+Still placeholder:
+
+- Average fuel economy is fixed at `28.6 MPG`, same as the existing UI
+- Warning text is fixed, same as the existing UI
+- Headlight display is present, but decode is not implemented because the exact bit mapping is not confirmed in code yet
+
+## Pixel 9a Test Flow
+
+1. Install and open the app from Android Studio.
+
+2. Connect the SLCAN USB-CAN adapter to the Pixel 9a through USB-C OTG.
+
+3. Tap `Scan`.
+
+4. Select the USB device if more than one is listed.
+
+5. Tap `Permission` and approve the Android USB dialog.
+
+6. Confirm the USB panel shows something like:
+
+```text
+USB visible: YES
+Permission: GRANTED
+Serial driver: CdcAcmSerialDriver
+Ports: 1
+```
+
+7. Tap `Connect`.
+
+8. The app sends:
+
+```text
+C\r
+S6\r
+O\r
+```
+
+9. If CAN frames arrive, the status should change from waiting to RPM data, for example:
+
+```text
+124 805 rpm
+```
+
+10. The `Frames` panel should show recent decoded SLCAN frames:
+
+```text
+124: 00 0C 93 00 00 00 26 00
+13F: 00 0C A5 00
+```
+
+## Decode Rules
+
+RPM uses the same rule as `src/vehicle_ui.py`:
+
+```text
+rpm = ((data[1] << 8) | data[2]) / 4
+```
+
+Parking brake uses the same rule as `src/vehicle_ui.py`:
+
+```text
+0x3D0 data[1] == 0x40 -> ON
+0x3D0 data[1] == 0x00 -> OFF
+```
+
+## Troubleshooting
+
+If USB is visible but the app says `Serial driver: NOT FOUND`, the adapter is probably not running SLCAN/CDC ACM firmware. `candleLight` / `gs_usb` is good for Linux SocketCAN, but this Android app expects SLCAN over USB serial.
+
+If `Connect` succeeds but RPM never appears, check the CAN side separately:
+
+- Adapter is connected to vehicle CAN high/low correctly
+- CAN ground is correct
+- Vehicle ignition state is producing frames
+- Adapter bitrate is actually 500kbps, matching `S6`
+- SLCAN firmware accepts `O` open mode
+
+If reading works but values are wrong, capture the `Frames` panel and compare with the known examples:
+
+```text
+0x124: 00 0C 93 00 00 00 26 00 -> 804.75 rpm
+0x13F: 00 0C A5 00             -> 809.25 rpm
+```
+
+## Build
+
+Open the `android/` directory in Android Studio and run the `app` configuration on the Pixel 9a.
+
+The project uses:
+
+- Java Activity
+- Android USB Host API
+- `com.github.mik3y:usb-serial-for-android:3.8.1`

@@ -1,0 +1,6 @@
+<resources>
+    <!-- Common USB serial classes. Runtime scan still lists every USB device. -->
+    <usb-device class="2" />
+    <usb-device class="10" />
+    <usb-device class="255" />
+</resources>
