@@ -1,0 +1,3 @@
+# メーカーのファームウェアなので公開リポジトリに入れない
+firmware-*.bin
+settings-before-*.bin
