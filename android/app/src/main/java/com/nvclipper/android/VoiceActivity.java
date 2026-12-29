@@ -366,6 +366,11 @@ public class VoiceActivity extends Activity {
                 return;
             }
         }
+        if (reply.kind.startsWith("volume_") && !reply.target.isEmpty()
+                && MusicAssistant.volumeKey(this, reply.target) == null) {
+            handler.post(() -> sayAndClose("そのアプリの音量は変えられません"));      // not the volume of everything
+            return;
+        }
         if (reply.kind.startsWith("volume_")) {
             changeVolume(reply);      // before the reply, so that it is heard at the new level
         }
@@ -442,7 +447,7 @@ public class VoiceActivity extends Activity {
     }
 
     private void changeVolume(MusicAssistant.Reply reply) {
-        String key = MusicAssistant.VOLUME_KEYS.get(reply.target);
+        String key = MusicAssistant.volumeKey(this, reply.target);
         if (key != null) {
             int before = AppVolume.get(this, key);
             AppVolume.set(this, key, reply.kind.equals("volume_change") ? before + reply.count : reply.count);

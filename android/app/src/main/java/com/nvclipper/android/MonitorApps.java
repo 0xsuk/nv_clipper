@@ -10,8 +10,11 @@ import android.view.Display;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** The apps that may be used on the external monitor, and how to find that monitor. */
@@ -40,6 +43,41 @@ final class MonitorApps {
             }
         }
         return result;
+    }
+
+    /** The apps added in the settings, by the name the user says; Maps and music have fixed names of their own. */
+    static Map<String, String> added(Context context) {
+        Map<String, String> found = new LinkedHashMap<>();
+        PackageManager packages = context.getPackageManager();
+        for (String name : allowed(context)) {
+            if (!DEFAULTS.contains(name)) {
+                try {
+                    String label = String.valueOf(packages.getApplicationLabel(packages.getApplicationInfo(name, 0)));
+                    found.put(label.replaceAll("[+＋@\\s]+", " ").trim(), name);
+                } catch (PackageManager.NameNotFoundException exc) {
+                    // removed from the phone
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Any app on the phone by its name, or null. Looked up here, so the list of apps never leaves the phone. */
+    static String installed(Context context, String label) {
+        String wanted = plain(label);
+        if (wanted.isEmpty()) {
+            return null;
+        }
+        for (ResolveInfo app : launchable(context)) {
+            if (plain(String.valueOf(app.loadLabel(context.getPackageManager()))).equals(wanted)) {
+                return app.activityInfo.packageName;
+            }
+        }
+        return null;
+    }
+
+    private static String plain(String label) {
+        return label.replaceAll("[+＋@\\s]+", "").toLowerCase(Locale.ROOT);
     }
 
     static void save(Context context, Set<String> packages) {

@@ -55,7 +55,7 @@ final class MonitorLayout {
             case MUSIC:
                 return "com.google.android.apps.youtube.music";
             default:
-                return null;
+                return MonitorApps.added(context).get(name);
         }
     }
 

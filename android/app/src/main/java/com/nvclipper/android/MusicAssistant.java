@@ -90,7 +90,7 @@ final class MusicAssistant {
             + "知らないことは知らないと言う。\n";
 
     /** What the model calls each volume; anything else is the volume of everything. */
-    static final Map<String, String> VOLUME_KEYS = Map.of(
+    private static final Map<String, String> VOLUME_KEYS = Map.of(
             "音楽", "com.google.android.apps.youtube.music",
             "マップ", "com.google.android.apps.maps",
             "ナビ", AppVolume.VOICE,
@@ -259,6 +259,7 @@ final class MusicAssistant {
             Map<String, String> playlists = playlists(context);
             String instructions = INSTRUCTIONS
                     + "今は" + new SimpleDateFormat("yyyy-MM-dd EEEE HH:mm", Locale.JAPAN).format(new Date()) + "。週は月曜から。\n"
+                    + addedApps(context)
                     + "プレイリスト一覧: " + new JSONArray(playlists.keySet());
             JSONArray input = new JSONArray();
             for (String[] turn : turns) {
@@ -343,6 +344,22 @@ final class MusicAssistant {
         } catch (JSONException exc) {
             throw new IOException("unreadable reply", exc);
         }
+    }
+
+    private static String addedApps(Context context) {
+        Map<String, String> added = MonitorApps.added(context);
+        String others = "クリッパー、マップ、音楽と追加のアプリのほかは、画面に出せない。"
+                + "頼まれたら別のアプリで代用せず、kind は none にして、設定で追加されていないと say で伝える。"
+                + "音量だけは、どのアプリでも変えられる。target はそのアプリの正式な名前（例: YouTube、Spotify）。"
+                + "YouTube と音楽（YouTube Music）は別のアプリ。\n";
+        return added.isEmpty() ? "追加のアプリ: なし。" + others : "追加のアプリ: " + new JSONArray(added.keySet())
+                + "。layout と音量の target に、この名前をそのまま使える。中の操作はできない。" + others;
+    }
+
+    /** The key for AppVolume, or null for a name that isn't known. */
+    static String volumeKey(Context context, String name) {
+        String key = VOLUME_KEYS.get(name);
+        return key != null ? key : MonitorApps.installed(context, name);
     }
 
     /** What the app or a web search answers instead of the model, or null. */
