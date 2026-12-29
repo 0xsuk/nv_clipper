@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.OutcomeReceiver;
 import java.util.Arrays;
 import android.view.ViewGroup;
 import android.os.SystemClock;
@@ -42,6 +43,7 @@ import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -75,6 +77,7 @@ public class MainActivity extends Activity {
     private Thread readerThread;
     private volatile boolean reading;
     private volatile int connectionGeneration;
+    private static WeakReference<MainActivity> onScreen;
     private boolean uiActive;
     private boolean reconnectOnStart;
     private String reconnectDeviceName;
@@ -102,7 +105,7 @@ public class MainActivity extends Activity {
     private float handRpm;
     private float handTarget = -1;
     private long handUntil;
-    private boolean greetEngine;
+    private static boolean greetEngine;      // the assistant chooses engines too
     private boolean handActive;
 
     private double rpm;
@@ -219,6 +222,7 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         uiActive = true;
+        onScreen = new WeakReference<>(this);
         EngineSoundService.update(this);
         EngineSound.listen(this::showEngine);
         showEngine();
@@ -254,8 +258,8 @@ public class MainActivity extends Activity {
         uiActive = false;
         WakeListener.stop(this);
         EngineSound.listen(null);
-        // The engine sound needs the rpm while Maps or YouTube Music is in front
-        if (serialPort != null && !EngineSound.isOn()) {
+        // With the monitor, the engine sound and the speed light can be asked for while Maps is in front
+        if (serialPort != null && !EngineSound.isOn() && !MonitorGuardService.canArrange()) {
             reconnectOnStart = true;
             reconnectDeviceName = selectedEntry == null ? null : selectedEntry.device.getDeviceName();
             disconnectSerial(true);
@@ -461,10 +465,15 @@ public class MainActivity extends Activity {
     }
 
     private void chooseEngine(EngineSound.Kind kind) {
-        greetEngine = kind != null;
-        EngineSound.select(this, kind);
-        EngineSoundService.update(this);
+        chooseEngine(this, kind);
         showEngine();
+    }
+
+    /** null turns the sound off. */
+    static void chooseEngine(Context context, EngineSound.Kind kind) {
+        greetEngine = kind != null;
+        EngineSound.select(context, kind);
+        EngineSoundService.update(context);
     }
 
     private void showEngine() {
@@ -529,6 +538,48 @@ public class MainActivity extends Activity {
             engineList.close();
         }
         shell.requestApplyInsets();
+        hideSystemBar(this);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        hideSystemBar(this);
+    }
+
+    /** From a window to true full screen. While other windows are open, only the app itself may ask for it. */
+    static void fillMonitor() {
+        MainActivity activity = onScreen == null ? null : onScreen.get();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || activity == null || !activity.isInMultiWindowMode()) {
+            return;
+        }
+        activity.requestFullscreenMode(FULLSCREEN_MODE_REQUEST_ENTER, new OutcomeReceiver<Void, Throwable>() {
+            @Override
+            public void onResult(Void nothing) {
+                hideSystemBar(activity);
+            }
+
+            @Override
+            public void onError(Throwable exc) {
+                Log.w("MonitorGuard", "no full screen", exc);
+            }
+        });
+    }
+
+    /** Alone on the monitor, black reaches up to the edge. */
+    static void hideSystemBar(Activity activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || activity.getWindow().getInsetsController() == null) {
+            return;
+        }
+        boolean hide = activity.getWindowManager().getDefaultDisplay().getDisplayId() != Display.DEFAULT_DISPLAY
+                && !activity.isInMultiWindowMode();
+        WindowInsetsController bars = activity.getWindow().getInsetsController();
+        if (hide) {
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(WindowInsets.Type.statusBars());
+        } else {
+            bars.show(WindowInsets.Type.statusBars());
+        }
     }
 
     @Override
@@ -878,6 +929,9 @@ public class MainActivity extends Activity {
             return;
         }
         CanFrame frame = parseSlcanFrame(rawLine.trim());
+        if (frame != null) {
+            SpeedLight.onFrame(frame.id, frame.data);
+        }
         if (frame == null || !isRelevantCanId(frame.id)) {
             return;
         }

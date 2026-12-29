@@ -66,7 +66,9 @@ final class MusicAssistant {
             + "発言は音声認識の結果で、聞き間違いを含むので、曲名、歌手名、プレイリスト名は推測して直す。\n"
             + "say は声で読み上げる返事。話し言葉で書き、記号、箇条書き、絵文字、URLは使わない。"
             + "操作を頼まれたときは短く1文。質問や会話には自然に2、3文で答え、" + LENGTH + "\n"
-            + "kind は次のどれか。使わない項目は、target は空文字、numbers と stops と avoid は空、count は1にする。\n"
+            + "kind は次のどれか。使わない項目は、target と side は空文字、numbers と stops と avoid は空、count は1にする。\n"
+            + "side: マップか音楽を開く kind (map_show、nav_start、nav_stop、playlist、song、songs) で、画面の置き場所も一緒に言われたとき、左、右、全画面 のどれか。"
+            + "例:「右側のマップで会津若松市を表示して」は kind が map_show、target が 会津若松市、side が 右。言われなければ空文字。\n"
             + "playlist: 下の一覧のプレイリストを最初から流す。target は一覧の名前をそのまま写す。\n"
             + "song: 1曲を探して流す。target は「歌手名 曲名」。カバーやライブ版などを頼まれたら、その言葉も付ける。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
             + "songs: find_songs の show で見た曲から選んで流す。numbers に曲の番号を流す順に入れる。最大50。\n"
@@ -89,6 +91,10 @@ final class MusicAssistant {
             + "output: 音をどこから出すか。target は スマホ、スピーカー、モニター、ブルートゥース のどれか1つだけ。USB やイヤホン端子につないだものはスピーカー。\n"
             + "theme: クリッパーの画面の明るさ。target は ライト か ダーク。\n"
             + "drives: 走った道と流れた曲の記録を開く。\n"
+            + "engine_set: エンジン音の車を選んで鳴らす。target は下のエンジン一覧の name をそのまま写す。車名、型式、気筒数、特徴(VTEC、星型など)や雰囲気で頼まれたら、合うものを1つ選ぶ。隣に送るだけなら 次 か 前。"
+            + "engine_on: エンジン音をオンにする。engine_off: エンジン音をオフにする。エンジンをかけて、切って、もこれ。音楽を止める pause とは別。\n"
+            + "speed_set: 保ちたい車の速度を決める。ずれると画面の端が光る。「この速度で」「今の速度を保って」なら target は 今。"
+            + "「80キロで」のように数を言われたら target は空文字、count はその時速。speed_off: その光をやめる。\n"
             + "memory_set: 覚えておく会話を count 往復にする。最大" + MAX_TURNS + "。"
             + "今日だけなら target は today、そうでなければ always。\n"
             + "memory_get: 何往復覚えるのか聞かれたとき。数はアプリが答えるので say は空文字。\n"
@@ -131,6 +137,8 @@ final class MusicAssistant {
         final int count;
         final List<String> stops = new ArrayList<>();
         final List<String> avoid = new ArrayList<>();
+        /** Where on the monitor Maps or music is wanted: 左, 右, 全画面, or empty */
+        String side = "";
 
         Reply(String say, String kind, String target, List<YouTubeLibrary.Song> songs, int count) {
             this.say = say;
@@ -269,6 +277,7 @@ final class MusicAssistant {
             String instructions = INSTRUCTIONS
                     + "今は" + new SimpleDateFormat("yyyy-MM-dd EEEE HH:mm", Locale.JAPAN).format(new Date()) + "。週は月曜から。\n"
                     + addedApps(context)
+                    + engines(context)
                     + "プレイリスト一覧: " + new JSONArray(playlists.keySet());
             JSONArray input = new JSONArray();
             for (String[] turn : turns) {
@@ -373,6 +382,14 @@ final class MusicAssistant {
         return end < 0 ? text : text.substring(0, end);
     }
 
+    private static String engines(Context context) {
+        StringBuilder list = new StringBuilder("エンジン一覧(name: 特徴、最高回転数): ");
+        for (EngineSound.Kind kind : EngineSound.KINDS) {
+            list.append(kind.name).append(": ").append(kind.detail.replace('　', ' ')).append("。");
+        }
+        return list + "今は" + EngineSound.shown(context).name + "で、エンジン音は" + (EngineSound.isOn() ? "オン" : "オフ") + "。\n";
+    }
+
     private static String addedApps(Context context) {
         Map<String, String> added = MonitorApps.added(context);
         String others = "クリッパー、マップ、音楽と追加のアプリのほかは、画面に出すことも音量を変えることもできない。"
@@ -434,12 +451,14 @@ final class MusicAssistant {
         JSONArray kinds = new JSONArray(Arrays.asList(
                 "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume",
                 "volume_change", "volume_set", "layout", "nav_start", "nav_stop", "nav_end", "nav_info",
-                "map_show", "shop", "web", "drives", "theme", "output", "memory_set", "memory_get", "none"));
+                "map_show", "shop", "web", "drives", "engine_set", "engine_on", "engine_off", "speed_set", "speed_off", "theme", "output", "memory_set", "memory_get", "none"));
         return object(new JSONObject()
                 .put("say", text)
                 .put("kind", new JSONObject().put("type", "string").put("enum", kinds))
                 .put("target", text)
                 .put("stops", new JSONObject().put("type", "array").put("items", text))
+                .put("side", new JSONObject().put("type", "string")
+                        .put("enum", new JSONArray(Arrays.asList("", "左", "右", "全画面"))))
                 .put("avoid", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")
                         .put("enum", new JSONArray(Arrays.asList("highways", "tolls", "ferries")))))
                 .put("numbers", new JSONObject().put("type", "array").put("items", number))
@@ -545,7 +564,8 @@ final class MusicAssistant {
             }
         }
         String kind = body.getString("kind");
-        int count = kind.startsWith("volume_") ? Math.max(-100, Math.min(100, body.getInt("count")))
+        int count = kind.equals("speed_set") ? Math.max(1, Math.min(300, body.getInt("count")))
+                : kind.startsWith("volume_") ? Math.max(-100, Math.min(100, body.getInt("count")))
                 : Math.max(1, Math.min(kind.equals("memory_set") || kind.equals("layout") ? MAX_TURNS : 20, body.getInt("count")));
         Reply reply = new Reply(body.getString("say").trim(), kind, body.getString("target").trim(), picked, count);
         for (int i = 0; i < body.getJSONArray("stops").length(); i++) {
@@ -554,6 +574,7 @@ final class MusicAssistant {
         for (int i = 0; i < body.getJSONArray("avoid").length(); i++) {
             reply.avoid.add(body.getJSONArray("avoid").getString(i));
         }
+        reply.side = body.optString("side");
         return reply;
     }
 

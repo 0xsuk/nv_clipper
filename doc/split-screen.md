@@ -12,3 +12,6 @@ adb shell pm grant com.nvclipper.android android.permission.DUMP
 adb shell pm grant com.nvclipper.android android.permission.PACKAGE_USAGE_STATS
 ```
 - 窓を触る前に、目当ての窓が一番前に来るまで待つ。別の窓が前にあると、そちらを動かしてしまう
+- アプリが本当の全画面（タイトルバーなし）になっていることがある。そのときは普通の窓として開き直す。戻らなければ触らない（触るとアプリの中のボタンを押してしまう）
+- クリッパー単独のときは、OS のバーもタイトルバーも出さない全画面にする。ほかの窓が開いている間は外から全画面にできないので、クリッパー自身が `requestFullscreenMode` で頼む（Android 14 以降）
+- 場所や曲と置き場所は一度に頼める。「右側のマップで会津若松市を表示して」「左で〇〇を流して」。場所を言わなければ、分割中はそのまま、単独のときは全画面

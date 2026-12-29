@@ -117,6 +117,17 @@ final class EngineSound {
     }
 
     /** Keeps the engine down while someone talks to the assistant. */
+    /** By the name in the list, or 次 and 前 for the neighbours of the one shown; null when there is none. */
+    static Kind named(Context context, String name) {
+        int step = name.equals("次") ? 1 : name.equals("前") ? -1 : 0;
+        for (int i = 0; i < KINDS.length; i++) {
+            if (step != 0 ? KINDS[i] == shown(context) : KINDS[i].name.equals(name)) {
+                return KINDS[(i + step + KINDS.length) % KINDS.length];
+            }
+        }
+        return null;
+    }
+
     static void setQuiet(Context context, boolean value) {
         quiet = value;
         applySettings(context);

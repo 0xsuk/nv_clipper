@@ -27,9 +27,12 @@ final class MonitorTasks {
     static final class Entry {
         final int id;
         final Rect bounds;
+        /** True full screen has no title bar; a maximized window has one. */
+        final boolean fullScreen;
 
-        Entry(int id, Rect bounds) {
+        Entry(int id, boolean fullScreen, Rect bounds) {
             this.id = id;
+            this.fullScreen = fullScreen;
             this.bounds = bounds;
         }
     }
@@ -55,6 +58,7 @@ final class MonitorTasks {
                 boolean here = false;
                 String name = null;
                 int id = 0;
+                boolean fullScreen = false;
                 for (String line = lines.readLine(); line != null; line = lines.readLine()) {
                     Matcher display = DISPLAY.matcher(line);
                     if (display.find()) {
@@ -64,10 +68,11 @@ final class MonitorTasks {
                     if (here && task.find()) {
                         name = task.group(2);
                         id = Integer.parseInt(task.group(1));
+                        fullScreen = line.contains(" mode=fullscreen");
                     }
                     Matcher bounds = BOUNDS.matcher(line);
                     if (here && name != null && bounds.find()) {
-                        found.putIfAbsent(name, new Entry(id, new Rect(
+                        found.putIfAbsent(name, new Entry(id, fullScreen, new Rect(
                                 Integer.parseInt(bounds.group(1)), Integer.parseInt(bounds.group(2)),
                                 Integer.parseInt(bounds.group(3)), Integer.parseInt(bounds.group(4)))));
                         name = null;

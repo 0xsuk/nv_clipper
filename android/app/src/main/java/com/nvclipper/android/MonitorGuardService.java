@@ -22,6 +22,7 @@ import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -77,6 +78,8 @@ public class MonitorGuardService extends AccessibilityService {
     private WindowManager barWindowManager;
     private LinearLayout bar;
     private VolumePanel volume;
+    private SpeedLight speedLight;
+    private WindowManager speedWindows;
     private ImageView talk;
     private final Map<String, View> items = new LinkedHashMap<>();
     private String front = "";
@@ -136,6 +139,7 @@ public class MonitorGuardService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        SpeedLight.end();
         running = null;
         handler.removeCallbacksAndMessages(null);
         if (displayManager != null) {
@@ -170,6 +174,7 @@ public class MonitorGuardService extends AccessibilityService {
         monitorId = id;
         clipperShown = false;
         layout = MonitorLayout.single(getPackageName());
+        SpeedLight.end();
         if (id == Display.INVALID_DISPLAY) {
             WakeListener.stop(this);
             DriveLogService.stop(this);
@@ -220,12 +225,24 @@ public class MonitorGuardService extends AccessibilityService {
     }
 
     /** For opening a song: in its own half if it has one, and never under the others. */
-    static ActivityOptions optionsFor(String packageName, int displayId) {
+    static Bundle optionsFor(String packageName, int displayId) {
         ActivityOptions options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId);
         if (canArrange() && displayId == running.monitorId) {
             options.setLaunchBounds(layout.place(packageName, running.freeArea()));
+            // ActivityOptions has no public setter for this. If the system ignores it, WindowMover leaves the window alone.
+            Bundle bundle = options.toBundle();
+            bundle.putInt("android.activity.windowingMode",
+                    layout.isFullScreen(running, packageName) ? 1 : 5);      // WINDOWING_MODE_FULLSCREEN, _FREEFORM
+            return bundle;
         }
-        return options;
+        return options.toBundle();
+    }
+
+    /** Before opening an app whose place was named in the same request. */
+    static void prepareSide(String packageName, String side) {
+        if (canArrange() && !side.isEmpty()) {
+            layout = layout.with(running, packageName, side);
+        }
     }
 
     /** A song was opened: music gets the whole monitor, or its half, or a split screen without it comes back. */
@@ -271,7 +288,7 @@ public class MonitorGuardService extends AccessibilityService {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
-            startActivity(intent, optionsFor(packageName, displayId).toBundle());
+            startActivity(intent, optionsFor(packageName, displayId));
         } catch (RuntimeException exc) {
             Log.w(TAG, "could not open " + packageName, exc);
         }
@@ -511,6 +528,49 @@ public class MonitorGuardService extends AccessibilityService {
             }
             volume = null;
         }
+    }
+
+    /** Lies over every app and lets all touches through. On the main thread. */
+    static void showSpeedLight(boolean on) {
+        if (running == null) {
+            return;
+        }
+        MonitorGuardService me = running;
+        if (me.speedLight != null) {
+            try {
+                me.speedWindows.removeViewImmediate(me.speedLight);
+            } catch (RuntimeException exc) {
+                Log.w(TAG, "the speed light was already gone", exc);
+            }
+            me.speedLight = null;
+        }
+        if (!on || me.monitorId == Display.INVALID_DISPLAY) {
+            return;
+        }
+        Context context = me.createWindowContext(me.displayManager.getDisplay(me.monitorId),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null);
+        Rect area = me.freeArea();
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(area.width(), area.bottom,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.START;
+        params.setFitInsetsTypes(0);
+        params.setTitle("NV Clipper speed light");
+        me.speedWindows = context.getSystemService(WindowManager.class);
+        me.speedLight = new SpeedLight(context);
+        try {
+            me.speedWindows.addView(me.speedLight, params);
+        } catch (RuntimeException exc) {
+            Log.w(TAG, "could not show the speed light", exc);
+            me.speedLight = null;
+        }
+    }
+
+    /** The assistant's screen lies over the others and must not bring the system's bar back. */
+    static boolean isClipperAlone() {
+        return canArrange() && layout.isFullScreen(running, running.getPackageName());
     }
 
     /** The talk button is lit while the microphone records a request. On the main thread. */

@@ -1,10 +1,14 @@
 package com.nvclipper.android;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -31,7 +35,12 @@ final class EngineList extends FrameLayout {
     private final boolean dark;
     private final List<View> cells = new ArrayList<>();
     private final TextView power;
+    private final ScrollView scroll;
     private VolumePanel volume;
+    private float downX;
+    private float downY;
+    private boolean pulling;
+    private VelocityTracker speed;
 
     EngineList(Context context, Host host, boolean dark, boolean landscape) {
         super(context);
@@ -55,7 +64,7 @@ final class EngineList extends FrameLayout {
         action(top, R.string.close_mark, v -> close()).setContentDescription(context.getString(R.string.engine_close));
         page.addView(top, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(64)));
 
-        ScrollView scroll = new ScrollView(context);
+        scroll = new ScrollView(context);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout rows = new LinearLayout(context);
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -93,7 +102,68 @@ final class EngineList extends FrameLayout {
         power.setTextColor(selected != null ? Look.RED : dark ? Look.MUTED : Look.INK_MUTED);
     }
 
+    // --- pulled down from the top of the list, it closes ---
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            downX = event.getRawX();
+            downY = event.getRawY();
+            pulling = false;
+        } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE && isPull(event)) {
+            startPull();
+        }
+        return pulling;
+    }
+
+    private boolean isPull(MotionEvent event) {
+        float down = event.getRawY() - downY;
+        return volume == null && scroll.getScrollY() == 0
+                && down > ViewConfiguration.get(getContext()).getScaledTouchSlop()
+                && down > Math.abs(event.getRawX() - downX) * 1.5f;
+    }
+
+    private void startPull() {
+        pulling = true;
+        speed = VelocityTracker.obtain();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        boolean up = event.getActionMasked() == MotionEvent.ACTION_UP;
+        if (!pulling && event.getActionMasked() == MotionEvent.ACTION_MOVE && isPull(event)) {
+            startPull();      // began beside the pictures
+        }
+        if (!pulling) {
+            return true;
+        }
+        float down = Math.max(0, event.getRawY() - downY);
+        MotionEvent onScreen = MotionEvent.obtain(event);
+        onScreen.setLocation(event.getRawX(), event.getRawY());      // the view itself moves with the finger
+        speed.addMovement(onScreen);
+        onScreen.recycle();
+        if (!up && event.getActionMasked() != MotionEvent.ACTION_CANCEL) {
+            setTranslationY(down);
+            return true;
+        }
+        speed.computeCurrentVelocity(1000);
+        boolean leave = up && (down > getHeight() * 0.22f || down > dp(24) && speed.getYVelocity() > dp(700));
+        speed.recycle();
+        speed = null;
+        pulling = false;
+        if (leave) {
+            animate().translationY(getHeight()).setDuration(180).withEndAction(this::close).start();
+        } else {
+            animate().translationY(0).setDuration(180).start();
+        }
+        return true;
+    }
+
     void close() {
+        if (getParent() == null) {
+            return;      // the cross was tapped while it was already leaving
+        }
         ((ViewGroup) getParent()).removeView(this);
         host.onListClosed();
     }

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Rect;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -57,6 +58,31 @@ final class MonitorLayout {
             default:
                 return MonitorApps.added(context).get(name);
         }
+    }
+
+    /** This app on the side that was named, beside what is there already, or else beside NV Clipper. */
+    MonitorLayout with(Context context, String packageName, String side) {
+        if (side.equals("全画面")) {
+            return single(packageName);
+        }
+        boolean left = side.equals("左");
+        String other = context.getPackageName();
+        // The pane on the other side stays; when it is this app that has to change sides, the remaining one does
+        for (int i = 0; i < panes.size(); i++) {
+            String pane = panes.get(left ? i : panes.size() - 1 - i);
+            if (!pane.equals(packageName)) {
+                other = pane;
+            }
+        }
+        List<String> both = left ? Arrays.asList(packageName, other) : Arrays.asList(other, packageName);
+        List<String> phone = new ArrayList<>(onPhone);
+        phone.removeAll(both);
+        return new MonitorLayout(both, phone, panes.size() == 2 ? leftPercent : 50);
+    }
+
+    /** NV Clipper alone is shown without any bar above it; everything else is a window that can be moved. */
+    boolean isFullScreen(Context context, String packageName) {
+        return panes.size() == 1 && panes.contains(packageName) && packageName.equals(context.getPackageName());
     }
 
     /** The part of the free area for this app; everything when it has no fixed place. */

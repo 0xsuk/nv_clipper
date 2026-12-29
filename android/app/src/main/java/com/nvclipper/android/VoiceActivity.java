@@ -94,6 +94,7 @@ public class VoiceActivity extends Activity {
     private String playQuery;
     private volatile Guidance.Order order;
     private MusicAssistant.Reply command;
+    private volatile String side = "";
     private String problem;
 
     static boolean isOpen() {
@@ -135,11 +136,15 @@ public class VoiceActivity extends Activity {
         openCount++;
         current = this;
         WakeListener.pause();
+        SpeedLight.remember(this);
         EngineSound.setQuiet(this, true);
         AppVolume.setMuted(true);
         view = new VoiceView(this);
         view.setOnClickListener(v -> tapped());
         setContentView(view);
+        if (MonitorGuardService.isClipperAlone()) {
+            MainActivity.hideSystemBar(this);
+        }
 
         PlaylistSync.refreshQuietly(this);
 
@@ -341,6 +346,7 @@ public class VoiceActivity extends Activity {
             view.showHeard(heard);
         });
         MusicAssistant.Reply reply = MusicAssistant.ask(this, heard);
+        side = reply.side;
         Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count + " stops " + reply.stops.size() + " avoid " + reply.avoid);
         if (reply.kind.equals("layout")) {
             String refusal = !MonitorGuardService.canArrange() ? "モニターがつながっていません"
@@ -356,6 +362,21 @@ public class VoiceActivity extends Activity {
                 handler.post(() -> sayAndClose(refusal));
                 return;
             }
+        }
+        if (reply.kind.equals("engine_set") && EngineSound.named(this, reply.target) == null) {
+            handler.post(() -> sayAndClose("そのエンジンは見つかりませんでした"));
+            return;
+        }
+        if (reply.kind.equals("speed_set") || reply.kind.equals("speed_off")) {
+            handler.post(() -> {
+                if (reply.kind.equals("speed_set")) {
+                    sayAndClose(SpeedLight.keep(this, reply.target.equals("今") ? 0 : reply.count));
+                } else {
+                    SpeedLight.end();
+                    sayAndClose("速度の光を消しました");
+                }
+            });
+            return;
         }
         if (reply.kind.equals("output")) {
             CompletableFuture<String> moved = new CompletableFuture<>();
@@ -441,8 +462,9 @@ public class VoiceActivity extends Activity {
 
     private void openMaps(Intent intent) {
         int display = getWindowManager().getDefaultDisplay().getDisplayId();
+        MonitorGuardService.prepareSide(NavListener.MAPS, side);
         try {
-            startActivity(intent, MonitorGuardService.optionsFor(NavListener.MAPS, display).toBundle());
+            startActivity(intent, MonitorGuardService.optionsFor(NavListener.MAPS, display));
             MonitorGuardService.afterSong(NavListener.MAPS);
         } catch (ActivityNotFoundException exc) {
             Log.w(TAG, "no Maps", exc);
@@ -623,6 +645,17 @@ public class VoiceActivity extends Activity {
             case "map_show":
                 openMaps(Guidance.show(reply.target));
                 break;
+            case "engine_set":
+                MainActivity.chooseEngine(this, EngineSound.named(this, reply.target));
+                break;
+            case "engine_on":
+                if (!EngineSound.isOn()) {
+                    MainActivity.chooseEngine(this, EngineSound.shown(this));
+                }
+                break;
+            case "engine_off":
+                MainActivity.chooseEngine(this, null);
+                break;
             case "theme":
                 MainActivity.setDark(this, !reply.target.contains("ライト"));
                 break;
@@ -655,7 +688,8 @@ public class VoiceActivity extends Activity {
                 .setPackage(MUSIC)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Display display = getWindowManager().getDefaultDisplay();
-        startActivity(intent, MonitorGuardService.optionsFor(MUSIC, display.getDisplayId()).toBundle());
+        MonitorGuardService.prepareSide(MUSIC, side);
+        startActivity(intent, MonitorGuardService.optionsFor(MUSIC, display.getDisplayId()));
         MonitorGuardService.afterSong(MUSIC);
     }
 }

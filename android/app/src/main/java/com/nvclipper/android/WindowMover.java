@@ -83,11 +83,35 @@ final class WindowMover {
                 return;
             }
             SystemClock.sleep(MOVE_MS);
+        } else if (task.fullScreen && !layout.isFullScreen(service, name)) {
+            main.post(() -> opener.open(name));      // comes back as a window with a title bar
+            SystemClock.sleep(2 * MOVE_MS);
+            task = MonitorTasks.list(service, displayId).get(name);
+            if (task == null) {
+                return;
+            }
         } else {
             service.getSystemService(ActivityManager.class).moveTaskToFront(task.id, 0);
         }
+        if (layout.isFullScreen(service, name)) {
+            for (int attempt = 0; attempt < 3 && mine == order && !task.fullScreen; attempt++) {
+                SystemClock.sleep(450);      // only the front window may ask
+                main.post(MainActivity::fillMonitor);
+                SystemClock.sleep(MOVE_MS);
+                task = MonitorTasks.list(service, displayId).get(name);
+                if (task == null) {
+                    return;
+                }
+                Log.i(TAG, name + (task.fullScreen ? " fills the monitor" : " is still a window"));
+            }
+            return;
+        }
         for (int attempt = 0; attempt < 3 && mine == order; attempt++) {
             Rect now = task.bounds;
+            if (task.fullScreen) {
+                Log.w(TAG, name + " stays in full screen");      // a touch would hit the app itself
+                return;
+            }
             boolean fits = layout.panes.size() == 1
                     ? near(now.left, area.left) && near(now.right, area.right)
                     : index == 0 ? near(now.left, area.left) && !near(now.right, area.right)
@@ -110,6 +134,9 @@ final class WindowMover {
                 return;
             }
             now = tasks.get(name).bounds;
+            if (tasks.get(name).fullScreen) {
+                return;
+            }
             for (int side = 0; side < 2; side++) {
                 if (name.equals(pair[side])) {
                     pair[side] = null;
