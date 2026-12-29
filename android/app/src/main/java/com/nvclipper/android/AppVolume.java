@@ -35,6 +35,9 @@ final class AppVolume {
     static final String VOICE = "voice";
     static final String ENGINE = "engine";
     private static final String OTHER = "uid:";
+    private static final String MAPS = "com.google.android.apps.maps";
+    /** Percent; a turn must not be missed because of a conversation */
+    private static final int MAPS_WHILE_TALKING = 40;
 
     private static final Pattern PLAYER = Pattern.compile(
             "AudioPlaybackConfiguration piid:.* u/pid:(\\d+)/\\d+ state:(\\w+) .*sessionId:(\\d+)");
@@ -110,7 +113,7 @@ final class AppVolume {
         }
     }
 
-    /** Silences every other app from the call to the assistant until its answer has been read out. */
+    /** Silences every other app, and lowers the guidance of Maps, from the call to the assistant until its answer has been read out. */
     static void setMuted(boolean value) {
         if (worker == null) {
             return;
@@ -129,7 +132,8 @@ final class AppVolume {
     }
 
     private static float wantedGain(String packageName) {
-        return muted ? decibels(0) : decibels(get(app, packageName));
+        int own = get(app, packageName);
+        return decibels(!muted ? own : packageName.equals(MAPS) ? Math.min(own, MAPS_WHILE_TALKING) : 0);
     }
 
     /** Loudness is heard on a curve: squared, half the slider sounds about half as loud. */
@@ -148,7 +152,7 @@ final class AppVolume {
         Map<Integer, String> wanted = new HashMap<>();      // uid to package
         for (String name : MonitorApps.allowed(app)) {
             try {
-                if (get(app, name) < 100) {
+                if (get(app, name) < 100 || muted && name.equals(MAPS)) {
                     wanted.put(app.getPackageManager().getPackageUid(name, 0), name);
                 }
             } catch (PackageManager.NameNotFoundException exc) {
@@ -214,7 +218,7 @@ final class AppVolume {
             DynamicsProcessing effect = new DynamicsProcessing(0, session, config);
             effect.setEnabled(true);
             gains.put(session, new Gain(name, effect));
-            Log.i(TAG, name + " session " + session + " at " + (muted ? "0% for the assistant" : get(app, name) + "%"));
+            Log.i(TAG, name + " session " + session + " at " + (muted ? Math.round(wantedGain(name)) + " dB for the assistant" : get(app, name) + "%"));
         } catch (RuntimeException exc) {
             Log.w(TAG, "no gain for " + name, exc);
         }
