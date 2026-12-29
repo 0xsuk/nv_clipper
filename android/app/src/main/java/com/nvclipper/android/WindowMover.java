@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class WindowMover {
     private static final String TAG = "WindowMover";
+    private static final int FRONT_MS = 2500;
     private static final int NEAR = 40;                 // pixels; a gap remains between the halves
     private static final long MOVE_MS = 700;            // until a window has settled
     private static final long OPEN_MS = 4000;
