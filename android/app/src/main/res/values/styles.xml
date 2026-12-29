@@ -5,4 +5,8 @@
         <item name="android:navigationBarColor">#F7F7F8</item>
         <item name="android:statusBarColor">#F7F7F8</item>
     </style>
+    <style name="VoiceTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

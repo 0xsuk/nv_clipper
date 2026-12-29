@@ -1,0 +1,350 @@
+package com.nvclipper.android;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaRecorder;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
+import android.util.Log;
+import android.view.Display;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+
+import java.io.File;
+import java.io.IOException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** One push-to-talk exchange: record, ask OpenAI, speak the reply, start the song. Tap to send early or to cancel. */
+public class VoiceActivity extends Activity {
+    private static final String TAG = "NvVoice";
+    private static final String VOICE = "ja-jp-x-jab-local";
+    private static final float SPEECH_RATE = 1.25f;
+    private static final String MUSIC = "com.google.android.apps.youtube.music";
+
+    private static final int POLL_MS = 100;
+    private static final int PAUSE_MS = 1200;
+    private static final int NO_SPEECH_MS = 6000;
+    private static final int MAX_CLIP_MS = 10000;
+    private static final int MIN_VOICE_LEVEL = 1200;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private TextView label;
+    private MediaRecorder recorder;
+    private File clip;
+    private long startedMs;
+    private long lastVoiceMs;
+    private int quietest;
+    private int voicedPolls;
+    private TextToSpeech speech;
+    private boolean speechReady;
+    private String waitingToSpeak;
+    private AudioManager audio;
+    private AudioFocusRequest focus;
+    private boolean spoken;
+    private boolean searched;
+    private String playQuery;
+    private String problem;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        label = new TextView(this);
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(28);
+        label.setGravity(Gravity.CENTER);
+        int pad = Math.round(32 * getResources().getDisplayMetrics().density);
+        label.setPadding(pad, pad, pad, pad);
+        FrameLayout shade = new FrameLayout(this);
+        shade.setBackgroundColor(Color.parseColor("#CC0F1115"));
+        shade.addView(label, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        shade.setOnClickListener(v -> tapped());
+        setContentView(shade);
+
+        PlaylistSync.refreshQuietly(this);
+
+        // Pauses the music while we listen and talk.
+        audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        AudioAttributes attributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attributes).build();
+        audio.requestAudioFocus(focus);
+
+        speech = new TextToSpeech(this, status -> handler.post(() -> prepareSpeech(status, attributes)));
+
+        if (MusicAssistant.key(this, MusicAssistant.KEY_OPENAI).isEmpty()
+                || MusicAssistant.key(this, MusicAssistant.KEY_YOUTUBE).isEmpty()) {
+            sayAndClose("先に、スマホの画面でキーを入れてください");
+        } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        } else {
+            listen();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            listen();
+        } else {
+            sayAndClose("マイクを使う許可が必要です");
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        worker.shutdownNow();
+        stopRecording();
+        speech.shutdown();
+        audio.abandonAudioFocusRequest(focus);
+        super.onDestroy();
+    }
+
+    // --- listening ---
+
+    private void listen() {
+        clip = new File(getCacheDir(), "voice.m4a");
+        recorder = new MediaRecorder();
+        try {
+            recorder.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioChannels(1);
+            recorder.setAudioSamplingRate(16000);
+            recorder.setAudioEncodingBitRate(32000);
+            recorder.setOutputFile(clip.getPath());
+            recorder.prepare();
+            recorder.start();
+        } catch (IOException | RuntimeException exc) {
+            Log.w(TAG, "recording failed", exc);
+            recorder.release();
+            recorder = null;
+            sayAndClose("マイクを使えませんでした");
+            return;
+        }
+        label.setText("どうぞ\n話し終わったらタップでも送れます");
+        startedMs = SystemClock.elapsedRealtime();
+        quietest = Integer.MAX_VALUE;
+        voicedPolls = 0;
+        recorder.getMaxAmplitude();      // the first call only starts the measurement
+        handler.postDelayed(this::checkLevel, POLL_MS);
+    }
+
+    /** Ends the clip after a pause. "Quiet" is relative to the quietest moment so far, to allow for road noise. */
+    private void checkLevel() {
+        if (recorder == null) {
+            return;
+        }
+        int level = recorder.getMaxAmplitude();
+        long now = SystemClock.elapsedRealtime();
+        quietest = Math.min(quietest, Math.max(level, 1));
+        if (level > Math.max(MIN_VOICE_LEVEL, quietest * 3)) {
+            voicedPolls++;
+            lastVoiceMs = now;
+        }
+        boolean heard = voicedPolls >= 3;
+        if (heard && now - lastVoiceMs > PAUSE_MS || now - startedMs > MAX_CLIP_MS) {
+            send();
+        } else if (!heard && now - startedMs > NO_SPEECH_MS) {
+            stopRecording();
+            sayAndClose("聞き取れませんでした");
+        } else {
+            handler.postDelayed(this::checkLevel, POLL_MS);
+        }
+    }
+
+    private boolean stopRecording() {
+        if (recorder == null) {
+            return false;
+        }
+        boolean usable = true;
+        try {
+            recorder.stop();
+        } catch (RuntimeException exc) {
+            usable = false;      // stopped before anything was recorded
+        }
+        recorder.release();
+        recorder = null;
+        return usable;
+    }
+
+    private void tapped() {
+        if (recorder != null && SystemClock.elapsedRealtime() - startedMs > 700) {
+            send();
+        } else {
+            finish();
+        }
+    }
+
+    private void send() {
+        if (!stopRecording()) {
+            finish();
+            return;
+        }
+        label.setText("…");
+        worker.execute(() -> {
+            try {
+                answer(MusicAssistant.transcribe(this, clip));
+            } catch (Exception exc) {
+                fail(exc);
+            } finally {
+                clip.delete();
+            }
+        });
+    }
+
+    // --- thinking (worker thread) ---
+
+    private void answer(String heard) throws IOException {
+        if (heard.isEmpty()) {
+            handler.post(() -> sayAndClose("聞き取れませんでした"));
+            return;
+        }
+        handler.post(() -> label.setText(heard));
+        MusicAssistant.Reply reply = MusicAssistant.ask(this, heard);
+        handler.post(() -> say(reply.say));
+        String found = null;
+        String trouble = null;
+        if (reply.kind.equals("playlist")) {
+            String id = MusicAssistant.playlists(this).get(reply.target);
+            found = id == null ? null : "list=" + Uri.encode(id);
+            trouble = id == null ? "そのプレイリストは登録されていません" : null;
+        } else if (reply.kind.equals("song")) {
+            try {
+                String id = MusicAssistant.findSong(this, reply.target);
+                found = id == null ? null : "v=" + Uri.encode(id);
+                trouble = id == null ? "曲が見つかりませんでした" : null;
+            } catch (IOException exc) {
+                Log.w(TAG, "song search failed", exc);
+                trouble = "曲の検索に失敗しました";
+            }
+        }
+        String query = found;
+        String failure = trouble;
+        handler.post(() -> {
+            searched = true;
+            playQuery = query;
+            problem = failure;
+            finishWhenDone();
+        });
+    }
+
+    private void fail(Exception exc) {
+        Log.w(TAG, "request failed", exc);
+        String message = "うまくいきませんでした";
+        if (exc instanceof MusicAssistant.Trouble) {
+            message = ((MusicAssistant.Trouble) exc).spoken;
+        } else if (exc instanceof UnknownHostException || exc instanceof SocketException
+                || exc instanceof SocketTimeoutException) {
+            message = "ネットにつながりません";
+        }
+        String spokenMessage = message;
+        handler.post(() -> sayAndClose(spokenMessage));
+    }
+
+    // --- talking ---
+
+    private void prepareSpeech(int status, AudioAttributes attributes) {
+        speechReady = true;
+        if (status == TextToSpeech.SUCCESS) {
+            speech.setLanguage(Locale.JAPAN);
+            if (speech.getVoices() != null) {
+                for (Voice voice : speech.getVoices()) {
+                    if (voice.getName().equals(VOICE)) {
+                        speech.setVoice(voice);
+                    }
+                }
+            }
+            speech.setSpeechRate(SPEECH_RATE);
+            speech.setAudioAttributes(attributes);
+            speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String id) {
+                }
+
+                @Override
+                public void onDone(String id) {
+                    handler.post(VoiceActivity.this::speechEnded);
+                }
+
+                @Override
+                public void onError(String id) {
+                    handler.post(VoiceActivity.this::speechEnded);
+                }
+            });
+        }
+        if (waitingToSpeak != null) {
+            String text = waitingToSpeak;
+            waitingToSpeak = null;
+            say(text);
+        }
+    }
+
+    private void sayAndClose(String text) {
+        searched = true;
+        playQuery = null;
+        problem = null;
+        say(text);
+    }
+
+    private void say(String text) {
+        label.setText(text);
+        spoken = false;
+        if (!speechReady) {
+            waitingToSpeak = text;
+        } else if (speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply") != TextToSpeech.SUCCESS) {
+            handler.postDelayed(this::speechEnded, 3000);      // no voice: leave time to read
+        }
+    }
+
+    private void speechEnded() {
+        spoken = true;
+        finishWhenDone();
+    }
+
+    private void finishWhenDone() {
+        if (!spoken || !searched || isFinishing()) {
+            return;
+        }
+        if (problem != null) {
+            sayAndClose(problem);
+            return;
+        }
+        if (playQuery != null) {
+            play(playQuery);
+        }
+        finish();
+    }
+
+    private void play(String query) {
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/watch?" + query))
+                .setPackage(MUSIC)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Display display = getWindowManager().getDefaultDisplay();
+        startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(display.getDisplayId()).toBundle());
+    }
+}

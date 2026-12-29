@@ -128,3 +128,27 @@ The project uses:
 - Java Activity
 - Android USB Host API
 - `com.github.mik3y:usb-serial-for-android:3.8.1`
+
+## Voice Music Requests
+
+The microphone button in the monitor bar plays a song or one of your own playlists in YouTube Music.
+
+1. The clip (10 s at most) goes to OpenAI `gpt-transcribe`, with the playlist names as keyword hints.
+2. `gpt-6-luna` picks a playlist name or "artist title" and a short reply, which the phone reads aloud.
+3. A song is looked up with the YouTube Data API; a playlist ID comes from the stored list.
+4. `https://music.youtube.com/watch?v=ID` (or `?list=ID`) is opened on the monitor, which starts playback.
+
+The app stops after 100 requests a day. Limits and models are constants in `MusicAssistant.java`.
+
+Setup, in "Monitor apps" on the phone:
+
+- OpenAI key: Restricted, with only "Model capabilities" set to Request. Turn off auto-reload and set a hard spend limit.
+- YouTube key: an API key restricted to YouTube Data API v3 (100 searches a day).
+- Playlists: in the same Google Cloud project, set up Google Auth Platform (External, published) and create an
+  Android OAuth client with package `com.nvclipper.android` and the SHA-1 of the signing key. No client ID goes in the app.
+  A build signed with another key needs its own client. Then press the import button once. The list is refreshed when the
+  microphone is used. Playlists by other people can be added by hand as "name link".
+
+`MEDIA_PLAY_FROM_SEARCH` was tried first, but YouTube Music only shows the results and does not play.
+
+Keys stay in the app's private storage. Never commit them.

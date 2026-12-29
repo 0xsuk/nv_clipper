@@ -4,4 +4,16 @@
     <string name="monitor_guard_description">外部モニターがつながると NV Clipper を開き、許可したアプリだけをモニターで使えるようにします。開いたアプリの名前だけを使い、画面の内容は読みません。</string>
     <string name="monitor_settings_title">モニターで使えるアプリ</string>
     <string name="monitor_open_accessibility">ユーザー補助の設定を開く</string>
+    <string name="openai_key">OpenAI の API キー</string>
+    <string name="playlists">プレイリスト（1 行に 1 つ、「名前 リンク」）</string>
+    <string name="playlists_saved">%1$d 件のプレイリストを登録しました</string>
+    <string name="youtube_key">YouTube の検索用キー</string>
+    <string name="key_save">保存</string>
+    <string name="key_missing">未設定</string>
+    <string name="key_present">保存済み</string>
+    <string name="sync_playlists">Google ログインでプレイリストを取り込む</string>
+    <string name="sync_never">YouTube のプレイリスト: まだ取り込んでいません</string>
+    <string name="sync_running">取り込み中…</string>
+    <string name="sync_done">使えるプレイリスト %1$d 件: %2$s</string>
+    <string name="sync_failed">取り込めませんでした: %1$s</string>
 </resources>

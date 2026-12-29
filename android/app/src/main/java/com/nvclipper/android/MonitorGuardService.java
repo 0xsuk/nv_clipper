@@ -198,6 +198,14 @@ public class MonitorGuardService extends AccessibilityService {
         }
     }
 
+    private void openVoice() {
+        if (monitorId == Display.INVALID_DISPLAY) {
+            return;
+        }
+        startActivity(new Intent(this, VoiceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                ActivityOptions.makeBasic().setLaunchDisplayId(monitorId).toBundle());
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
@@ -250,11 +258,12 @@ public class MonitorGuardService extends AccessibilityService {
         bar.setGravity(Gravity.CENTER);
         bar.setBackgroundColor(Color.parseColor("#0F1115"));
 
-        addText(context, "◀", v -> performGlobalAction(GLOBAL_ACTION_BACK));
+        addText(context, "◀", "Back", v -> performGlobalAction(GLOBAL_ACTION_BACK));
         addApp(context, getPackageName());
         for (String name : MonitorApps.allowed(this)) {
             addApp(context, name);
         }
+        addText(context, "🎤", "Voice", v -> openVoice());
 
         WindowManager.LayoutParams barParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -305,13 +314,13 @@ public class MonitorGuardService extends AccessibilityService {
         addItem(context, view);
     }
 
-    private void addText(Context context, String symbol, View.OnClickListener action) {
+    private void addText(Context context, String symbol, String description, View.OnClickListener action) {
         TextView view = new TextView(context);
         view.setText(symbol);
         view.setTextColor(Color.WHITE);
         view.setTextSize(20);
         view.setGravity(Gravity.CENTER);
-        view.setContentDescription("Back");
+        view.setContentDescription(description);
         view.setOnClickListener(action);
         addItem(context, view);
     }
