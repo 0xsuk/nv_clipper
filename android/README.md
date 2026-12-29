@@ -135,10 +135,10 @@ The microphone button in the monitor bar plays a song or one of your own playlis
 
 1. The clip (10 s at most) goes to OpenAI `gpt-transcribe`, with the playlist names as keyword hints.
 2. `gpt-6-luna` picks a playlist name or "artist title" and a short reply, which the phone reads aloud.
-3. A song is looked up with the YouTube Data API; a playlist ID comes from the stored list.
+3. A song is searched with the YouTube Data API and the model picks one of twenty results, because the first is often a cover; a playlist ID comes from the stored list.
 4. `https://music.youtube.com/watch?v=ID` (or `?list=ID`) is opened on the monitor, which starts playback.
 
-It also handles playback ("next", "three songs back", "stop", "resume") through media keys, and picks inside a
+It also handles playback ("next", "three songs back", "stop", "resume") through media keys, the volume ("10% louder", "volume 50%"), and picks inside a
 playlist or the liked songs ("liked this week", "Queen songs I liked", "the last song of X"). For these the model calls
 `find_songs` with conditions only, and the app searches and plays, so song names are not sent. Names go to the model only
 when it has to read them to choose. Likes are kept in `files/likes.json`; new ones are read each time, all of them daily.

@@ -255,6 +255,9 @@ public class VoiceActivity extends Activity {
         handler.post(() -> label.setText(heard));
         MusicAssistant.Reply reply = MusicAssistant.ask(this, heard);
         Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count);
+        if (reply.kind.startsWith("volume_")) {
+            changeVolume(reply);      // before the reply, so that it is heard at the new level
+        }
         handler.post(() -> say(reply.say));
         String found = null;
         String trouble = null;
@@ -264,7 +267,8 @@ public class VoiceActivity extends Activity {
             trouble = id == null ? "そのプレイリストは登録されていません" : null;
         } else if (reply.kind.equals("song")) {
             try {
-                String id = MusicAssistant.findSong(this, reply.target);
+                String id = MusicAssistant.findSong(this, reply.target, heard);
+                Log.i(TAG, "search [" + reply.target + "] -> " + id);
                 found = id == null ? null : "v=" + Uri.encode(id);
                 trouble = id == null ? "曲が見つかりませんでした" : null;
             } catch (IOException exc) {
@@ -293,6 +297,21 @@ public class VoiceActivity extends Activity {
             problem = failure;
             finishWhenDone();
         });
+    }
+
+    private void changeVolume(MusicAssistant.Reply reply) {
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int now = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int steps = Math.round(reply.count * max / 100f);
+        if (reply.kind.equals("volume_change")) {
+            if (steps == 0) {
+                steps = Integer.signum(reply.count);
+            }
+            steps += now;
+        }
+        int wanted = Math.max(0, Math.min(max, steps));
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, wanted, AudioManager.FLAG_SHOW_UI);
+        Log.i(TAG, "volume " + now + " -> " + wanted + " of " + max);
     }
 
     private void fail(Exception exc) {

@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Speech to text and song choice by OpenAI, song lookup by YouTube.
@@ -57,15 +58,24 @@ final class MusicAssistant {
             + "say は声で読み上げる返事。話し言葉で1文、60文字以内。記号、絵文字、URLは使わない。\n"
             + "kind は次のどれか。使わない項目は、target は空文字、numbers は空、count は1にする。\n"
             + "playlist: 下の一覧のプレイリストを最初から流す。target は一覧の名前をそのまま写す。\n"
-            + "song: 1曲を探して流す。target は「歌手名 曲名」。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
+            + "song: 1曲を探して流す。target は「歌手名 曲名」。カバーやライブ版などを頼まれたら、その言葉も付ける。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
             + "songs: find_songs の show で見た曲から選んで流す。numbers に曲の番号を流す順に入れる。最大50。\n"
             + "next: count 曲先へ進む。previous: count 曲前に流した曲へ戻る。restart: 今の曲を最初から。\n"
             + "pause: 止める。resume: 再開する。none: それ以外。\n"
+            + "volume_change: 音量を今から count % 上げる。下げるなら負の数。量を言われなければ10。"
+            + "volume_set: 音量を全体の count % にする。最大なら100、消音なら0。\n"
             + "いいねした曲、プレイリストの何番目や最後の曲、追加した時期、中の曲を指定する頼みは find_songs を使う。"
+            + "「いいね」やプレイリストと言われていない曲や歌手の頼みは song にして、find_songs は使わない。"
             + "条件だけで決まるなら mode は play。曲名を見ないと選べない頼み(雰囲気など)だけ show。\n"
             + "今のプレイリスト、今流れているものとは、会話で最後にかけたもののこと。前に頼まれた曲も会話から探す。\n"
             + "知らないことは知らないと言う。\n";
 
+    private static final Pattern LIKES = Pattern.compile("いいね|イイネ|良いね|高評価|ライク|お気に入り|(?i)like");
+    private static final String PICK_INSTRUCTIONS =
+            "YouTube の検索結果から、頼まれた曲の動画を1つ選び、番号を返す。"
+            + "歌手本人の正規の音源か公式ミュージックビデオを優先する。"
+            + "カバー、ライブ、アレンジ、リミックス、カラオケ、耐久、切り抜き、反応動画は、頼まれたときだけ選ぶ。"
+            + "順位は当てにならないので、曲名、チャンネル、再生数、長さで判断する。版や映像、音について注文があれば、それに一番合うものを選ぶ。頼まれた曲がなければ0。";
     private static final List<String[]> turns = new ArrayList<>();
 
     /** A failure with a sentence that can be read aloud. */
@@ -251,6 +261,13 @@ final class MusicAssistant {
                     input.put(item);
                     if ("function_call".equals(item.optString("type"))) {
                         JSONObject wanted = new JSONObject(item.getString("arguments"));
+                        if (wanted.getString("source").equals(YouTubeLibrary.LIKED) && !meansLikes(heard)) {
+                            looked = true;      // the model sometimes looks here for any song
+                            input.put(new JSONObject().put("type", "function_call_output")
+                                    .put("call_id", item.getString("call_id"))
+                                    .put("output", "いいねした曲とは言われていない。kind を song にして答える"));
+                            continue;
+                        }
                         if (wanted.getString("mode").equals("play")) {
                             Reply reply = playFound(context, playlists, wanted);
                             remember(heard, new JSONObject().put("say", reply.say).put("kind", reply.kind)
@@ -281,7 +298,8 @@ final class MusicAssistant {
         JSONObject text = new JSONObject().put("type", "string");
         JSONObject number = new JSONObject().put("type", "integer");
         JSONArray kinds = new JSONArray(Arrays.asList(
-                "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume", "none"));
+                "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume",
+                "volume_change", "volume_set", "none"));
         return object(new JSONObject()
                 .put("say", text)
                 .put("kind", new JSONObject().put("type", "string").put("enum", kinds))
@@ -310,7 +328,7 @@ final class MusicAssistant {
                         .put("added_since", day)
                         .put("added_until", day)
                         .put("words", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string"))
-                                .put("description", "曲名か歌手名で絞る語。どれかを含めば合う。"
+                                .put("description", "曲名か歌手名のどちらか1つで絞る語。どれかを含めば合うので、曲名と歌手名を混ぜない。"
                                         + "英語とカタカナなど表記の違いを全部入れる。絞らないなら空"))
                         .put("limit", new JSONObject().put("type", "integer")
                                 .put("description", "1から" + MAX_OFFERED + "。続けて流すなら50、1曲だけなら1"))));
@@ -388,8 +406,19 @@ final class MusicAssistant {
                 picked.add(offered.get(number - 1));
             }
         }
-        return new Reply(body.getString("say").trim(), body.getString("kind"), body.getString("target").trim(),
-                picked, Math.max(1, Math.min(20, body.getInt("count"))));
+        String kind = body.getString("kind");
+        int count = kind.startsWith("volume_") ? Math.max(-100, Math.min(100, body.getInt("count")))
+                : Math.max(1, Math.min(20, body.getInt("count")));
+        return new Reply(body.getString("say").trim(), kind, body.getString("target").trim(), picked, count);
+    }
+
+    /** True when likes are named now or were played in the last two exchanges ("and last month's?"). */
+    private static boolean meansLikes(String heard) {
+        StringBuilder text = new StringBuilder(heard);
+        for (String[] turn : turns.subList(Math.max(0, turns.size() - 2), turns.size())) {
+            text.append(turn[0]);
+        }
+        return LIKES.matcher(text).find();
     }
 
     private static void remember(String heard, String json, Reply reply) throws JSONException {
@@ -478,20 +507,64 @@ final class MusicAssistant {
 
     // --- YouTube ---
 
-    /** Returns the video id of the best match in YouTube's music category, or null. */
-    static String findSong(Context context, String song) throws IOException {
-        HttpURLConnection connection = open("https://www.googleapis.com/youtube/v3/search?part=id&type=video"
-                + "&videoCategoryId=10&maxResults=1&regionCode=JP&q=" + URLEncoder.encode(song, "UTF-8"));
+    /**
+     * Returns the video id of the wanted song, or null. YouTube's ranking often puts covers and lessons first and
+     * changes between calls, so the model chooses among twenty results.
+     */
+    static String findSong(Context context, String song, String heard) throws IOException {
+        try {
+            JSONArray items = youTube(context, "search?part=id&type=video&maxResults=20&regionCode=JP&q="
+                    + URLEncoder.encode(song, "UTF-8")).getJSONArray("items");
+            StringBuilder ids = new StringBuilder();
+            for (int i = 0; i < items.length(); i++) {
+                ids.append(i == 0 ? "" : ",").append(items.getJSONObject(i).getJSONObject("id").getString("videoId"));
+            }
+            if (items.length() == 0) {
+                return null;
+            }
+            JSONArray videos = youTube(context, "videos?part=snippet,contentDetails,statistics&id=" + ids)
+                    .getJSONArray("items");
+            StringBuilder lines = new StringBuilder("頼まれた曲: " + song + "\n本人の言葉(聞き間違いを含む): " + heard + "\n番号|題名|チャンネル|再生数|長さ\n");
+            for (int i = 0; i < videos.length(); i++) {
+                JSONObject video = videos.getJSONObject(i);
+                lines.append(i + 1).append('|').append(video.getJSONObject("snippet").getString("title"))
+                        .append('|').append(video.getJSONObject("snippet").getString("channelTitle"))
+                        .append('|').append(video.getJSONObject("statistics").optString("viewCount", "?"))
+                        .append('|').append(video.getJSONObject("contentDetails").optString("duration").replace("PT", ""))
+                        .append('\n');
+            }
+            JSONObject schema = object(new JSONObject().put("number", new JSONObject().put("type", "integer")));
+            JSONObject request = new JSONObject()
+                    .put("model", CHAT_MODEL)
+                    .put("store", false)
+                    .put("reasoning", new JSONObject().put("effort", "low"))
+                    .put("max_output_tokens", 500)
+                    .put("instructions", PICK_INSTRUCTIONS)
+                    .put("input", lines.toString())
+                    .put("text", new JSONObject().put("format", new JSONObject().put("type", "json_schema")
+                            .put("name", "pick").put("strict", true).put("schema", schema)));
+            int number = new JSONObject(outputText(openAi(context, "responses", "application/json",
+                    request.toString().getBytes(StandardCharsets.UTF_8)))).getInt("number");
+            if (number < 1 || number > videos.length()) {
+                return null;
+            }
+            JSONObject chosen = videos.getJSONObject(number - 1);
+            Log.i("NvVoice", "picked " + number + " " + chosen.getJSONObject("snippet").getString("title"));
+            return chosen.getString("id");
+        } catch (JSONException exc) {
+            throw new IOException("unreadable search result", exc);
+        }
+    }
+
+    private static JSONObject youTube(Context context, String request) throws IOException, JSONException {
+        HttpURLConnection connection = open("https://www.googleapis.com/youtube/v3/" + request);
         try {
             connection.setRequestProperty("X-Goog-Api-Key", key(context, KEY_YOUTUBE));
             int status = connection.getResponseCode();
             if (status != 200) {
                 throw new Trouble("曲の検索に失敗しました", "YouTube search returned " + status);
             }
-            JSONArray items = new JSONObject(readAll(connection.getInputStream())).getJSONArray("items");
-            return items.length() == 0 ? null : items.getJSONObject(0).getJSONObject("id").getString("videoId");
-        } catch (JSONException exc) {
-            throw new IOException("unreadable search result", exc);
+            return new JSONObject(readAll(connection.getInputStream()));
         } finally {
             connection.disconnect();
         }
