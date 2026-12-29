@@ -1,5 +1,6 @@
 package com.nvclipper.android;
 
+import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
@@ -7,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Shader;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
@@ -64,8 +66,24 @@ final class VoiceView extends ViewGroup {
     }
 
     void showAnswer(String text) {
+        answer.setTextSize(text.length() > 80 ? 26 : 32);
+        answer.scrollTo(0, 0);
         answer.setText(text);
         appear(answer);
+    }
+
+    /** Keeps the words being read in view when the answer is longer than the screen. */
+    void follow(int position) {
+        Layout lines = answer.getLayout();
+        if (lines == null || position > answer.length()) {
+            return;
+        }
+        int line = lines.getLineForOffset(position);
+        int most = Math.max(0, lines.getHeight() - answer.getHeight());
+        int wanted = Math.min(most, lines.getLineTop(Math.max(0, line - 1)));
+        if (wanted != answer.getScrollY()) {
+            ObjectAnimator.ofInt(answer, "scrollY", wanted).setDuration(300).start();
+        }
     }
 
     private static void appear(View view) {
@@ -95,7 +113,7 @@ final class VoiceView extends ViewGroup {
         setMeasuredDimension(width, height);
         int text = MeasureSpec.makeMeasureSpec(Math.min(width - 2 * dp(32), dp(1000)), MeasureSpec.EXACTLY);
         heard.measure(text, MeasureSpec.UNSPECIFIED);
-        answer.measure(text, MeasureSpec.UNSPECIFIED);
+        answer.measure(text, MeasureSpec.makeMeasureSpec(Math.round(height * 0.45f), MeasureSpec.AT_MOST));
         edge.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
         light.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(96), MeasureSpec.EXACTLY));
     }

@@ -11,7 +11,6 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
-import java.util.function.Consumer;
 
 /** The main screen: tachometer, clock and the car whose engine is heard. */
 final class Dash extends ViewGroup {
@@ -60,7 +59,7 @@ final class Dash extends ViewGroup {
         addView(park);
         gauge = new GaugeView(context);
         gauge.setContentDescription(context.getString(R.string.talk));
-        View.OnTouchListener talk = HoldToTalk.attach(gauge, (Consumer<String>) host::openVoice, host::openEngines);
+        View.OnTouchListener talk = HoldToTalk.attach(gauge, host::openVoice);
         gauge.setOnTouchListener((view, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 turning = !host.hasLiveRpm() && gauge.isOnScale(event.getX(), event.getY());

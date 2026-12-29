@@ -30,7 +30,7 @@ final class EngineList extends FrameLayout {
     private final Host host;
     private final boolean dark;
     private final List<View> cells = new ArrayList<>();
-    private final TextView off;
+    private final TextView power;
     private VolumePanel volume;
 
     EngineList(Context context, Host host, boolean dark, boolean landscape) {
@@ -51,7 +51,7 @@ final class EngineList extends FrameLayout {
                 Typeface.create(Look.semiBold(context), Typeface.BOLD)),
                 new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         action(top, R.string.volume, v -> toggleVolume());
-        off = action(top, R.string.engine_off, v -> host.onEngineChosen(EngineSound.isOn() ? null : EngineSound.shown(context)));
+        power = action(top, R.string.engine_is_off, v -> host.onEngineChosen(EngineSound.isOn() ? null : EngineSound.shown(context)));
         action(top, R.string.close_mark, v -> close()).setContentDescription(context.getString(R.string.engine_close));
         page.addView(top, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(64)));
 
@@ -89,8 +89,8 @@ final class EngineList extends FrameLayout {
                     : dark ? Look.grade(0.65f, 1.2f, 0.65f) : Look.grade(0.7f, 1.1f, 0.85f));
             cell.getChildAt(3).setVisibility(chosen ? VISIBLE : INVISIBLE);
         }
-        off.setText(selected == null ? R.string.on : R.string.engine_off);      // what a tap does
-        off.setTextColor(selected == null ? Look.RED : dark ? Look.MUTED_BRIGHT : Look.INK);
+        power.setText(selected == null ? R.string.engine_is_off : R.string.engine_is_on);      // the state, as on the home screen
+        power.setTextColor(selected != null ? Look.RED : dark ? Look.MUTED : Look.INK_MUTED);
     }
 
     void close() {

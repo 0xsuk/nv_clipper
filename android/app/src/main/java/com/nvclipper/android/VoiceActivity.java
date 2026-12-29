@@ -411,6 +411,9 @@ public class VoiceActivity extends Activity {
             playQuery = query;
             command = reply;
             problem = failure;
+            if (STAYS.contains(reply.kind)) {
+                WakeListener.listenOverSpeech();
+            }
             finishWhenDone();
         });
     }
@@ -502,6 +505,11 @@ public class VoiceActivity extends Activity {
                 }
 
                 @Override
+                public void onRangeStart(String id, int start, int end, int frame) {
+                    handler.post(() -> view.follow(start));
+                }
+
+                @Override
                 public void onDone(String id) {
                     handler.post(VoiceActivity.this::speechEnded);
                 }
@@ -589,11 +597,11 @@ public class VoiceActivity extends Activity {
         handler.postDelayed(this::finish, LINGER_MS);
     }
 
-    /** The talk button was pressed again before this screen had closed. */
+    /** The talk button was pressed or「OK ナビ」said again while an answer was read out or still shown. */
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (lingering) {
+        if (lingering || command != null && STAYS.contains(command.kind)) {      // also cuts a long answer short
             setIntent(intent);
             recreate();
         }

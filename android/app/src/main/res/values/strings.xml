@@ -38,6 +38,7 @@
     <string name="volume_engine">エンジン</string>
     <string name="volume_not_permitted">アプリごとの音量には、PC から一度だけ許可が必要です</string>
     <string name="engine_is_off">エンジン音 オフ</string>
+    <string name="engine_is_on">エンジン音 オン</string>
     <string name="link_none">CAN 未接続</string>
     <string name="link_waiting">CAN 待機中</string>
     <string name="link_live">CAN</string>

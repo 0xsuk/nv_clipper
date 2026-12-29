@@ -17,9 +17,6 @@ final class HoldToTalk implements View.OnTouchListener {
     private static final int HOLD_MS = 180;
 
     private final Consumer<String> open;
-    private final Runnable twice;
-    private boolean waiting;
-    private final Runnable once = this::tapOnce;
     private float x;
     private float y;
     private boolean held;
@@ -29,44 +26,18 @@ final class HoldToTalk implements View.OnTouchListener {
     /** open shows VoiceActivity with the given mode. */
     @SuppressLint("ClickableViewAccessibility")
     static View.OnTouchListener attach(View view, Consumer<String> open) {
-        return attach(view, open, null);
-    }
-
-    /** twice, if given, is run by a double tap; a single tap then has to wait for a moment. */
-    @SuppressLint("ClickableViewAccessibility")
-    static View.OnTouchListener attach(View view, Consumer<String> open, Runnable twice) {
-        HoldToTalk listener = new HoldToTalk(open, twice);
+        HoldToTalk listener = new HoldToTalk(open);
         view.setOnTouchListener(listener);
         view.setOnClickListener(v -> open.accept(VoiceActivity.MODE_TAP));
         return listener;
     }
 
-    private HoldToTalk(Consumer<String> open, Runnable twice) {
+    private HoldToTalk(Consumer<String> open) {
         this.open = open;
-        this.twice = twice;
-    }
-
-    private void tapOnce() {
-        waiting = false;
-        view.performClick();
-    }
-
-    private void tapped() {
-        view.removeCallbacks(once);
-        if (twice == null) {
-            view.performClick();
-        } else if (waiting) {
-            waiting = false;
-            twice.run();
-        } else {
-            waiting = true;
-            view.postDelayed(once, ViewConfiguration.getDoubleTapTimeout());
-        }
     }
 
     private void startHold() {
         held = true;
-        waiting = false;
         view.getParent().requestDisallowInterceptTouchEvent(true);
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         open.accept(VoiceActivity.MODE_HOLD);
@@ -83,7 +54,6 @@ final class HoldToTalk implements View.OnTouchListener {
                 held = false;
                 view.setPressed(true);
                 view.setAlpha(0.7f);
-                view.removeCallbacks(once);      // decided when this finger leaves
                 view.postDelayed(hold, HOLD_MS);
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -99,7 +69,7 @@ final class HoldToTalk implements View.OnTouchListener {
                 if (release) {
                     VoiceActivity.released();
                 } else if (tap) {
-                    tapped();
+                    view.performClick();
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:

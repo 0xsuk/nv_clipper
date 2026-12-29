@@ -8,6 +8,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
@@ -55,6 +56,7 @@ final class WakeListener {
     private static final Map<Object, Runnable> actions = new LinkedHashMap<>();
     private static Worker worker;
     private static boolean paused;
+    private static boolean overSpeech;
 
     private WakeListener() {
     }
@@ -93,6 +95,13 @@ final class WakeListener {
         update();
     }
 
+    /** For cutting an answer short: our own voice is removed from what the microphone hears. */
+    static void listenOverSpeech() {
+        overSpeech = true;
+        resume();
+        overSpeech = false;
+    }
+
     private static void update() {
         boolean run = app != null && !actions.isEmpty() && !paused && isOn(app)
                 && app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
@@ -120,6 +129,7 @@ final class WakeListener {
 
     private static final class Worker extends Thread {
         volatile boolean running = true;
+        private final boolean cancelEcho = overSpeech;
 
         Worker() {
             super("wake-listener");
@@ -142,8 +152,16 @@ final class WakeListener {
                     AudioFormat.ENCODING_PCM_16BIT), STEP * 2 * 8);
             AudioRecord record = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bytes);
+            AcousticEchoCanceler echo = null;
             try {
                 record.setPreferredDevice(Mic.device(app));
+                if (cancelEcho && AcousticEchoCanceler.isAvailable()) {
+                    echo = AcousticEchoCanceler.create(record.getAudioSessionId());
+                    if (echo != null) {
+                        echo.setEnabled(true);
+                    }
+                    Log.i(TAG, "echo canceler " + (echo != null && echo.getEnabled()));
+                }
                 record.startRecording();
                 AudioDeviceInfo used = record.getRoutedDevice();
                 Log.i(TAG, "listening, microphone type " + (used == null ? "unknown" : used.getType()));
@@ -182,6 +200,10 @@ final class WakeListener {
                     }
                 }
             } finally {
+                Log.i(TAG, "stopped listening");
+                if (echo != null) {
+                    echo.release();
+                }
                 record.release();
             }
         }

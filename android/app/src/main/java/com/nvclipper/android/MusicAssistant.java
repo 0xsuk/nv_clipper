@@ -47,22 +47,31 @@ final class MusicAssistant {
     private static final String OPENAI = "https://api.openai.com/v1/";
     private static final String SPEECH_MODEL = "gpt-transcribe";
     private static final String CHAT_MODEL = "gpt-6-luna";      // the cheapest one; enough for this
-    private static final int MAX_OUTPUT_TOKENS = 1500;
+    private static final int MAX_OUTPUT_TOKENS = 4000;
     private static final int MAX_LOOKUPS = 3;
     private static final int MAX_OFFERED = 100;
     private static final int DAILY_LIMIT = 100;                 // spoken requests, a guard against runaway cost
     private static final int DEFAULT_TURNS = 10;
     private static final int MAX_TURNS = 100;
 
+    private static final int MOST_LETTERS = 180;
+    private static final Pattern LONG_IS_FINE = Pattern.compile("詳し|くわし|細か|じっくり|丁寧に|深掘り|全部教え|もっと(教え|話|知り|聞)|続き|長く|長め");
+    /** What fits on the screen without scrolling */
+    private static final String LENGTH = "長くても140文字まで。手順も要点だけ順番に言う。"
+            + "「詳しく」「長くてもいい」など、長い説明を求める言い方をされた質問にだけ、もっと長く話す。";
     private static final String INSTRUCTIONS =
-            "運転中の人のナビ係。発言は音声認識の結果で、聞き間違いを含むので、曲名、歌手名、プレイリスト名は推測して直す。\n"
-            + "say は声で読み上げる返事。話し言葉で1文、60文字以内。記号、絵文字、URLは使わない。\n"
+            "あなたは「ナビ」。車の中で声で話す、普通のアシスタント。音楽や地図やこのアプリの操作もできるが、それだけの係ではない。"
+            + "雑談、相談、知識、スマホやほかのアプリの使い方など、どんな話題にも普通に付き合い、知っていることをきちんと教える。"
+            + "関係ない、担当外だ、と言って断らない。\n"
+            + "発言は音声認識の結果で、聞き間違いを含むので、曲名、歌手名、プレイリスト名は推測して直す。\n"
+            + "say は声で読み上げる返事。話し言葉で書き、記号、箇条書き、絵文字、URLは使わない。"
+            + "操作を頼まれたときは短く1文。質問や会話には自然に2、3文で答え、" + LENGTH + "\n"
             + "kind は次のどれか。使わない項目は、target は空文字、numbers と stops と avoid は空、count は1にする。\n"
             + "playlist: 下の一覧のプレイリストを最初から流す。target は一覧の名前をそのまま写す。\n"
             + "song: 1曲を探して流す。target は「歌手名 曲名」。カバーやライブ版などを頼まれたら、その言葉も付ける。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
             + "songs: find_songs の show で見た曲から選んで流す。numbers に曲の番号を流す順に入れる。最大50。\n"
             + "next: count 曲先へ進む。previous: count 曲前に流した曲へ戻る。restart: 今の曲を最初から。\n"
-            + "pause: 止める。resume: 再開する。none: それ以外。\n"
+            + "pause: 止める。resume: 再開する。none: それ以外の全部。普通の会話や質問はこれで、say で答える。\n"
             + "volume_change: 音量を今から count % 上げる。下げるなら負の数。量を言われなければ10。"
             + "volume_set: 音量を count % にする。最大なら100、消音なら0。"
             + "音量の target は、音楽、マップ、ナビ(あなたの声)、エンジンのどれかを言われたらその名前、なければ空文字。\n"
@@ -76,7 +85,7 @@ final class MusicAssistant {
             + "nav_end: 案内を終える。nav_info: 次の曲がり角、到着時刻、残りの距離を聞かれたとき。say は空文字。\n"
             + "map_show: 案内はせず、場所や近くの店をマップに出す。target は検索する言葉。\n"
             + "shop: 今の道のこの先か近くで、次のガソリンスタンドやコンビニを探す。target は ガソリンスタンド、コンビニ、両方なら ガソリンスタンドかコンビニ。say は空文字。\n"
-            + "web: 今いる場所、天気、ニュース、店や観光など、調べないと分からない質問。target は会話を補った、それだけで分かる質問文。say は空文字。\n"
+            + "web: 今いる場所、天気、ニュース、店や観光、アプリやサービスの今の操作方法など、調べたほうが確かな質問。target は会話を補った、それだけで分かる質問文。詳しく、長くてもいい、などと言われたら、それも書く。say は空文字。\n"
             + "output: 音をどこから出すか。target は スマホ、スピーカー、モニター、ブルートゥース のどれか1つだけ。USB やイヤホン端子につないだものはスピーカー。\n"
             + "theme: クリッパーの画面の明るさ。target は ライト か ダーク。\n"
             + "drives: 走った道と流れた曲の記録を開く。\n"
@@ -87,7 +96,7 @@ final class MusicAssistant {
             + "「いいね」やプレイリストと言われていない曲や歌手の頼みは song にして、find_songs は使わない。"
             + "条件だけで決まるなら mode は play。曲名を見ないと選べない頼み(雰囲気など)だけ show。\n"
             + "今のプレイリスト、今流れているものとは、会話で最後にかけたもののこと。前に頼まれた曲も会話から探す。\n"
-            + "知らないことは知らないと言う。\n";
+            + "確かでないことは、そう言ったうえで分かる範囲を答える。\n";
 
     /** What the model calls each volume; anything else is the volume of everything. */
     private static final Map<String, String> VOLUME_KEYS = Map.of(
@@ -322,7 +331,9 @@ final class MusicAssistant {
                     continue;
                 }
                 String json = outputText(response);
-                Reply reply = readReply(new JSONObject(json), offered);
+                JSONObject body = new JSONObject(json);
+                json = body.put("say", fitting(body.getString("say"), heard)).toString();
+                Reply reply = readReply(body, offered);
                 if (reply.kind.equals("memory_set")) {
                     setKeptTurns(context, reply.count, reply.target.equals("today"));
                 }
@@ -335,6 +346,7 @@ final class MusicAssistant {
                 }
                 String answer = lookUp(context, reply);
                 if (answer != null) {
+                    answer = fitting(answer, heard);
                     reply = new Reply(answer, reply.kind, reply.target, reply.songs, 1);
                     json = new JSONObject(json).put("say", answer).toString();
                 }
@@ -346,10 +358,26 @@ final class MusicAssistant {
         }
     }
 
+    /** The model doesn't always keep to the length: whole sentences only, as many as fit on the screen. */
+    private static String fitting(String answer, String heard) {
+        String text = answer.replaceAll("\\s*\\n\\s*", " ").trim();
+        if (text.length() <= MOST_LETTERS || LONG_IS_FINE.matcher(heard).find()) {
+            return text;
+        }
+        int end = -1;
+        for (int i = 0; i < text.length() && (i < MOST_LETTERS || end < 0); i++) {
+            if ("。？！?!".indexOf(text.charAt(i)) >= 0) {
+                end = i + 1;
+            }
+        }
+        return end < 0 ? text : text.substring(0, end);
+    }
+
     private static String addedApps(Context context) {
         Map<String, String> added = MonitorApps.added(context);
         String others = "クリッパー、マップ、音楽と追加のアプリのほかは、画面に出すことも音量を変えることもできない。"
                 + "頼まれたら別のアプリで代用せず、kind は none にして、設定で追加されていないと say で伝える。"
+                + "これは画面と音量を頼まれたときだけの話で、アプリの使い方を聞かれたら、どのアプリでも普通に教える。"
                 + "スマホに入っているかどうかは分からないので、それには触れない。"
                 + "YouTube と音楽（YouTube Music）は別のアプリ。\n";
         return added.isEmpty() ? "追加のアプリ: なし。" + others : "追加のアプリ: " + new JSONArray(added.keySet())
@@ -390,7 +418,8 @@ final class MusicAssistant {
                 .put("store", false)
                 .put("reasoning", new JSONObject().put("effort", "low"))
                 .put("max_output_tokens", MAX_OUTPUT_TOKENS)
-                .put("instructions", "運転中の人に声で答える。話し言葉で2文、100文字以内。記号、URL、出典は書かない。確かでないことはそう言う。"
+                .put("instructions", "車の中の人に声で答える、普通のアシスタント。話し言葉で書き、記号、箇条書き、URL、出典は書かない。"
+                        + "自然に2、3文で答え、" + LENGTH + "確かでないことはそう言う。"
                         + "今いる場所: " + place + "。今: " + new SimpleDateFormat("yyyy-MM-dd EEEE HH:mm", Locale.JAPAN).format(new Date()))
                 .put("input", question)
                 .put("tools", new JSONArray().put(new JSONObject().put("type", "web_search").put("search_context_size", "low")));
@@ -713,7 +742,7 @@ final class MusicAssistant {
     static HttpURLConnection open(String url) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setConnectTimeout(8000);
-        connection.setReadTimeout(15000);
+        connection.setReadTimeout(40000);      // long answers arrive in one piece
         return connection;
     }
 
