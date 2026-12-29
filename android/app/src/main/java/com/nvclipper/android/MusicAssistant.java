@@ -348,9 +348,9 @@ final class MusicAssistant {
 
     private static String addedApps(Context context) {
         Map<String, String> added = MonitorApps.added(context);
-        String others = "クリッパー、マップ、音楽と追加のアプリのほかは、画面に出せない。"
+        String others = "クリッパー、マップ、音楽と追加のアプリのほかは、画面に出すことも音量を変えることもできない。"
                 + "頼まれたら別のアプリで代用せず、kind は none にして、設定で追加されていないと say で伝える。"
-                + "音量だけは、どのアプリでも変えられる。target はそのアプリの正式な名前（例: YouTube、Spotify）。"
+                + "スマホに入っているかどうかは分からないので、それには触れない。"
                 + "YouTube と音楽（YouTube Music）は別のアプリ。\n";
         return added.isEmpty() ? "追加のアプリ: なし。" + others : "追加のアプリ: " + new JSONArray(added.keySet())
                 + "。layout と音量の target に、この名前をそのまま使える。中の操作はできない。" + others;
@@ -359,7 +359,7 @@ final class MusicAssistant {
     /** The key for AppVolume, or null for a name that isn't known. */
     static String volumeKey(Context context, String name) {
         String key = VOLUME_KEYS.get(name);
-        return key != null ? key : MonitorApps.installed(context, name);
+        return key != null ? key : MonitorApps.added(context).get(name);
     }
 
     /** What the app or a web search answers instead of the model, or null. */

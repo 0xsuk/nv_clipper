@@ -13,7 +13,6 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -60,24 +59,6 @@ final class MonitorApps {
             }
         }
         return found;
-    }
-
-    /** Any app on the phone by its name, or null. Looked up here, so the list of apps never leaves the phone. */
-    static String installed(Context context, String label) {
-        String wanted = plain(label);
-        if (wanted.isEmpty()) {
-            return null;
-        }
-        for (ResolveInfo app : launchable(context)) {
-            if (plain(String.valueOf(app.loadLabel(context.getPackageManager()))).equals(wanted)) {
-                return app.activityInfo.packageName;
-            }
-        }
-        return null;
-    }
-
-    private static String plain(String label) {
-        return label.replaceAll("[+＋@\\s]+", "").toLowerCase(Locale.ROOT);
     }
 
     static void save(Context context, Set<String> packages) {

@@ -146,9 +146,7 @@ final class AppVolume {
 
     private static void scan() {
         Map<Integer, String> wanted = new HashMap<>();      // uid to package
-        Set<String> names = new HashSet<>(prefs(app).getAll().keySet());      // also apps that are not on the monitor
-        names.remove(VOICE);
-        for (String name : names) {
+        for (String name : MonitorApps.allowed(app)) {
             try {
                 if (get(app, name) < 100) {
                     wanted.put(app.getPackageManager().getPackageUid(name, 0), name);
