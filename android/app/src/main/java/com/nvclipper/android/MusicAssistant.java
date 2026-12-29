@@ -3,7 +3,6 @@ package com.nvclipper.android;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.SystemClock;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -43,8 +42,7 @@ final class MusicAssistant {
     private static final String CHAT_MODEL = "gpt-6-luna";      // the cheapest one; enough for this
     private static final int MAX_OUTPUT_TOKENS = 600;
     private static final int DAILY_LIMIT = 100;                 // spoken requests, a guard against runaway cost
-    private static final int KEPT_TURNS = 6;
-    private static final long FORGET_AFTER_MS = 15 * 60 * 1000;
+    private static final int KEPT_TURNS = 10;
 
     private static final String INSTRUCTIONS =
             "運転中の人の音楽係。発言は音声認識の結果で、聞き間違いを含むので、曲名、歌手名、プレイリスト名は推測して直す。\n"
@@ -53,11 +51,11 @@ final class MusicAssistant {
             + "playlist: 下の一覧のどれかを頼まれたとき。target は一覧の名前をそのまま写す。\n"
             + "song: それ以外の音楽を頼まれたとき。target は「歌手名 曲名」。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
             + "none: 音楽をかける頼みではないとき。target は空文字。\n"
+            + "今流れているものを聞かれたら、会話で最後にかけたものを答える。\n"
             + "知らないことは知らないと言う。\n"
             + "プレイリスト一覧: ";
 
     private static final List<String[]> turns = new ArrayList<>();
-    private static long lastTurnMs;
 
     /** A failure with a sentence that can be read aloud. */
     static final class Trouble extends IOException {
@@ -204,9 +202,6 @@ final class MusicAssistant {
     }
 
     static synchronized Reply ask(Context context, String heard) throws IOException {
-        if (SystemClock.elapsedRealtime() - lastTurnMs > FORGET_AFTER_MS) {
-            turns.clear();
-        }
         try {
             JSONObject text = new JSONObject().put("type", "string");
             JSONObject schema = new JSONObject()
@@ -242,7 +237,6 @@ final class MusicAssistant {
             if (turns.size() > KEPT_TURNS) {
                 turns.remove(0);
             }
-            lastTurnMs = SystemClock.elapsedRealtime();
             return reply;
         } catch (JSONException exc) {
             throw new IOException("unreadable reply", exc);
