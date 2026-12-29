@@ -55,16 +55,29 @@ final class MusicAssistant {
     private static final int MAX_TURNS = 100;
 
     private static final String INSTRUCTIONS =
-            "運転中の人の音楽係。発言は音声認識の結果で、聞き間違いを含むので、曲名、歌手名、プレイリスト名は推測して直す。\n"
+            "運転中の人のナビ係。発言は音声認識の結果で、聞き間違いを含むので、曲名、歌手名、プレイリスト名は推測して直す。\n"
             + "say は声で読み上げる返事。話し言葉で1文、60文字以内。記号、絵文字、URLは使わない。\n"
-            + "kind は次のどれか。使わない項目は、target は空文字、numbers は空、count は1にする。\n"
+            + "kind は次のどれか。使わない項目は、target は空文字、numbers と stops と avoid は空、count は1にする。\n"
             + "playlist: 下の一覧のプレイリストを最初から流す。target は一覧の名前をそのまま写す。\n"
             + "song: 1曲を探して流す。target は「歌手名 曲名」。カバーやライブ版などを頼まれたら、その言葉も付ける。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
             + "songs: find_songs の show で見た曲から選んで流す。numbers に曲の番号を流す順に入れる。最大50。\n"
             + "next: count 曲先へ進む。previous: count 曲前に流した曲へ戻る。restart: 今の曲を最初から。\n"
             + "pause: 止める。resume: 再開する。none: それ以外。\n"
             + "volume_change: 音量を今から count % 上げる。下げるなら負の数。量を言われなければ10。"
-            + "volume_set: 音量を全体の count % にする。最大なら100、消音なら0。\n"
+            + "volume_set: 音量を count % にする。最大なら100、消音なら0。"
+            + "音量の target は、音楽、マップ、ナビ(あなたの声)、エンジンのどれかを言われたらその名前、なければ空文字。\n"
+            + "layout: モニターの画面に出すアプリと並びを変える。target は左から順に クリッパー、マップ、音楽 を + でつなぐ。1つなら全画面、2つなら左右に分割、3つは不可。"
+            + "スマホ側に出すものは後ろに @スマホ を付けて最後に足す。例: クリッパー+マップ、マップ+音楽+クリッパー@スマホ。"
+            + "メーターやナビ画面はクリッパーのこと。左右を言われなければクリッパーを左にする。片方だけ替える頼みなら、会話にある今の並びのもう片方を残す。"
+            + "count は左の幅の%で、普通は50。左を広くなら65、狭くなら35。\n"
+            + "nav_start: 道案内を始める。target は行き先の名前か住所。stops は寄る場所を順に。avoid は避けるもの。"
+            + "案内中に高速などを避けたいと言われたら、会話にある同じ行き先と stops でもう一度 nav_start。\n"
+            + "nav_stop: 今の案内に寄り道を足す。target は場所の名前。shop で見つけた店なら " + Guidance.FOUND + "。\n"
+            + "nav_end: 案内を終える。nav_info: 次の曲がり角、到着時刻、残りの距離を聞かれたとき。say は空文字。\n"
+            + "map_show: 案内はせず、場所や近くの店をマップに出す。target は検索する言葉。\n"
+            + "shop: 今の道のこの先か近くで、次のガソリンスタンドやコンビニを探す。target は ガソリンスタンド、コンビニ、両方なら ガソリンスタンドかコンビニ。say は空文字。\n"
+            + "web: 今いる場所、天気、ニュース、店や観光など、調べないと分からない質問。target は会話を補った、それだけで分かる質問文。say は空文字。\n"
+            + "drives: 走った道と流れた曲の記録を開く。\n"
             + "memory_set: 覚えておく会話を count 往復にする。最大" + MAX_TURNS + "。"
             + "今日だけなら target は today、そうでなければ always。\n"
             + "memory_get: 何往復覚えるのか聞かれたとき。数はアプリが答えるので say は空文字。\n"
@@ -73,6 +86,13 @@ final class MusicAssistant {
             + "条件だけで決まるなら mode は play。曲名を見ないと選べない頼み(雰囲気など)だけ show。\n"
             + "今のプレイリスト、今流れているものとは、会話で最後にかけたもののこと。前に頼まれた曲も会話から探す。\n"
             + "知らないことは知らないと言う。\n";
+
+    /** What the model calls each volume; anything else is the volume of everything. */
+    static final Map<String, String> VOLUME_KEYS = Map.of(
+            "音楽", "com.google.android.apps.youtube.music",
+            "マップ", "com.google.android.apps.maps",
+            "ナビ", AppVolume.VOICE,
+            "エンジン", AppVolume.ENGINE);
 
     private static final Pattern LIKES = Pattern.compile("いいね|イイネ|良いね|高評価|ライク|お気に入り|(?i)like");
     private static final String PICK_INSTRUCTIONS =
@@ -98,6 +118,8 @@ final class MusicAssistant {
         final String target;
         final List<YouTubeLibrary.Song> songs;
         final int count;
+        final List<String> stops = new ArrayList<>();
+        final List<String> avoid = new ArrayList<>();
 
         Reply(String say, String kind, String target, List<YouTubeLibrary.Song> songs, int count) {
             this.say = say;
@@ -308,6 +330,11 @@ final class MusicAssistant {
                     Log.i("NvVoice", say);
                     json = new JSONObject(json).put("say", say).toString();
                 }
+                String answer = lookUp(context, reply);
+                if (answer != null) {
+                    reply = new Reply(answer, reply.kind, reply.target, reply.songs, 1);
+                    json = new JSONObject(json).put("say", answer).toString();
+                }
                 remember(context, heard, json, reply);
                 return reply;
             }
@@ -316,16 +343,57 @@ final class MusicAssistant {
         }
     }
 
+    /** What the app or a web search answers instead of the model, or null. */
+    private static String lookUp(Context context, Reply reply) throws IOException, JSONException {
+        switch (reply.kind) {
+            case "nav_info":
+                String guidance = NavListener.describe();
+                return !NavListener.isPermitted(context) ? "マップの通知を読む許可がありません"
+                        : guidance == null ? "今は案内していません" : guidance;
+            case "shop":
+                return Places.nextShop(context, reply.target);
+            case "web":
+                return searchWeb(context, reply.target);
+            default:
+                return null;
+        }
+    }
+
+    private static String searchWeb(Context context, String question) throws IOException, JSONException {
+        String place;
+        try {
+            place = Places.nameOf(context, Places.here(context));
+        } catch (Trouble exc) {
+            place = "不明";      // many questions don't need it
+        }
+        JSONObject request = new JSONObject()
+                .put("model", CHAT_MODEL)
+                .put("store", false)
+                .put("reasoning", new JSONObject().put("effort", "low"))
+                .put("max_output_tokens", MAX_OUTPUT_TOKENS)
+                .put("instructions", "運転中の人に声で答える。話し言葉で2文、100文字以内。記号、URL、出典は書かない。確かでないことはそう言う。"
+                        + "今いる場所: " + place + "。今: " + new SimpleDateFormat("yyyy-MM-dd EEEE HH:mm", Locale.JAPAN).format(new Date()))
+                .put("input", question)
+                .put("tools", new JSONArray().put(new JSONObject().put("type", "web_search").put("search_context_size", "low")));
+        String answer = outputText(openAi(context, "responses", "application/json",
+                request.toString().getBytes(StandardCharsets.UTF_8)));
+        return answer.replaceAll("\\s*[(（]?\\[[^\\]]*]\\([^)]*\\)[)）]?", "").replaceAll("https?://\\S+|[*#]", "").trim();
+    }
+
     private static JSONObject replySchema() throws JSONException {
         JSONObject text = new JSONObject().put("type", "string");
         JSONObject number = new JSONObject().put("type", "integer");
         JSONArray kinds = new JSONArray(Arrays.asList(
                 "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume",
-                "volume_change", "volume_set", "memory_set", "memory_get", "none"));
+                "volume_change", "volume_set", "layout", "nav_start", "nav_stop", "nav_end", "nav_info",
+                "map_show", "shop", "web", "drives", "memory_set", "memory_get", "none"));
         return object(new JSONObject()
                 .put("say", text)
                 .put("kind", new JSONObject().put("type", "string").put("enum", kinds))
                 .put("target", text)
+                .put("stops", new JSONObject().put("type", "array").put("items", text))
+                .put("avoid", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")
+                        .put("enum", new JSONArray(Arrays.asList("highways", "tolls", "ferries")))))
                 .put("numbers", new JSONObject().put("type", "array").put("items", number))
                 .put("count", number));
     }
@@ -430,8 +498,15 @@ final class MusicAssistant {
         }
         String kind = body.getString("kind");
         int count = kind.startsWith("volume_") ? Math.max(-100, Math.min(100, body.getInt("count")))
-                : Math.max(1, Math.min(kind.equals("memory_set") ? MAX_TURNS : 20, body.getInt("count")));
-        return new Reply(body.getString("say").trim(), kind, body.getString("target").trim(), picked, count);
+                : Math.max(1, Math.min(kind.equals("memory_set") || kind.equals("layout") ? MAX_TURNS : 20, body.getInt("count")));
+        Reply reply = new Reply(body.getString("say").trim(), kind, body.getString("target").trim(), picked, count);
+        for (int i = 0; i < body.getJSONArray("stops").length(); i++) {
+            reply.stops.add(body.getJSONArray("stops").getString(i));
+        }
+        for (int i = 0; i < body.getJSONArray("avoid").length(); i++) {
+            reply.avoid.add(body.getJSONArray("avoid").getString(i));
+        }
+        return reply;
     }
 
     /** True when likes are named now or were played in the last two exchanges ("and last month's?"). */

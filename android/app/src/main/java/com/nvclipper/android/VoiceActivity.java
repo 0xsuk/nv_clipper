@@ -2,7 +2,8 @@ package com.nvclipper.android;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.ActivityOptions;
+import android.content.Context;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -41,6 +42,7 @@ import java.util.concurrent.Executors;
 
 /** One push-to-talk exchange: record, ask OpenAI, speak the reply, start the song. Tap to send early or to cancel. */
 public class VoiceActivity extends Activity {
+    private static final int AFTER_GUIDANCE_MS = 1500;
     private static final String TAG = "NvVoice";
     private static final String VOICE = "ja-jp-x-jab-local";
     private static final float SPEECH_RATE = 1.25f;
@@ -51,7 +53,25 @@ public class VoiceActivity extends Activity {
     private static final int PAUSE_MS = 1200;
     private static final int NO_SPEECH_MS = 6000;
     private static final int MAX_CLIP_MS = 10000;
-    private static final int MIN_VOICE_LEVEL = 1200;
+    /** The user at arm's length peaks around 1500; with 1200 most of their recordings counted as silence */
+    private static final int MIN_VOICE_LEVEL = 400;
+
+    static final String EXTRA_MODE = "mode";
+    /** Ends by itself after a pause in the speech */
+    static final String MODE_TAP = "tap";
+    /** The same, opened by「OK ナビ」: a tone says that it is listening */
+    static final String MODE_WAKE = "wake";
+    /** Listens until released() */
+    static final String MODE_HOLD = "hold";
+    private static final int MAX_HOLD_MS = 60000;
+    /** Our own tone reaches the microphone and must not count as speech */
+    private static final int TONE_MS = 700;
+    /** People let go while still finishing the last sound */
+    private static final int AFTER_RELEASE_MS = 200;
+
+    private static int openCount;
+    private static boolean fingerDown;
+    private static VoiceActivity current;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -70,12 +90,51 @@ public class VoiceActivity extends Activity {
     private boolean spoken;
     private boolean searched;
     private String playQuery;
+    private volatile Guidance.Order order;
     private MusicAssistant.Reply command;
     private String problem;
+
+    static boolean isOpen() {
+        return openCount > 0;
+    }
+
+    /** How the button and「OK ナビ」start this. Add flags and a display as needed. */
+    static Intent intent(Context context, String mode) {
+        fingerDown = mode.equals(MODE_HOLD);
+        return new Intent(context, VoiceActivity.class).putExtra(EXTRA_MODE, mode);
+    }
+
+    /** The finger left the talk button. */
+    static void released() {
+        fingerDown = false;
+        if (current != null) {
+            current.handler.postDelayed(current::sendHeld, AFTER_RELEASE_MS);
+        }
+    }
+
+    private boolean isHold() {
+        return MODE_HOLD.equals(getIntent().getStringExtra(EXTRA_MODE));
+    }
+
+    private void sendHeld() {
+        if (recorder == null || !isHold()) {
+            return;
+        }
+        if (voicedPolls >= 2) {
+            send();
+        } else {
+            finish();      // held without a word: changed their mind
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        openCount++;
+        current = this;
+        WakeListener.pause();
+        EngineSound.setQuiet(this, true);
+        AppVolume.setMuted(true);
         label = new TextView(this);
         label.setTextColor(Color.WHITE);
         label.setTextSize(28);
@@ -121,6 +180,14 @@ public class VoiceActivity extends Activity {
         }
     }
 
+    /** The others are heard again once the answer has been read out; onDestroy can come seconds later. */
+    @Override
+    public void finish() {
+        AppVolume.setMuted(false);
+        EngineSound.setQuiet(this, false);
+        super.finish();
+    }
+
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
@@ -128,6 +195,14 @@ public class VoiceActivity extends Activity {
         stopRecording();
         speech.shutdown();
         audio.abandonAudioFocusRequest(focus);
+        if (current == this) {
+            current = null;
+        }
+        if (--openCount == 0) {
+            WakeListener.resume();
+            EngineSound.setQuiet(this, false);
+            AppVolume.setMuted(false);
+        }
         super.onDestroy();
     }
 
@@ -174,7 +249,8 @@ public class VoiceActivity extends Activity {
             sayAndClose("マイクを使えませんでした");
             return;
         }
-        label.setText("どうぞ\n話し終わったらタップでも送れます");
+        label.setText("聞いています");
+        Chime.listening(this);
         startedMs = SystemClock.elapsedRealtime();
         quietest = Integer.MAX_VALUE;
         voicedPolls = 0;
@@ -190,9 +266,20 @@ public class VoiceActivity extends Activity {
         int level = recorder.getMaxAmplitude();
         long now = SystemClock.elapsedRealtime();
         quietest = Math.min(quietest, Math.max(level, 1));
-        if (level > Math.max(MIN_VOICE_LEVEL, quietest * 3)) {
+        boolean ownTone = now - startedMs < TONE_MS;
+        if (!ownTone && level > Math.max(MIN_VOICE_LEVEL, quietest * 3)) {
             voicedPolls++;
             lastVoiceMs = now;
+        }
+        if (isHold()) {
+            if (!fingerDown && now - startedMs > AFTER_RELEASE_MS * 2) {
+                sendHeld();      // let go before the recording had started
+            } else if (now - startedMs > MAX_HOLD_MS) {
+                send();
+            } else {
+                handler.postDelayed(this::checkLevel, POLL_MS);
+            }
+            return;
         }
         boolean heard = voicedPolls >= 3;
         if (heard && now - lastVoiceMs > PAUSE_MS || now - startedMs > MAX_CLIP_MS) {
@@ -254,7 +341,22 @@ public class VoiceActivity extends Activity {
         }
         handler.post(() -> label.setText(heard));
         MusicAssistant.Reply reply = MusicAssistant.ask(this, heard);
-        Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count);
+        Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count + " stops " + reply.stops.size() + " avoid " + reply.avoid);
+        if (reply.kind.equals("layout")) {
+            String refusal = !MonitorGuardService.canArrange() ? "モニターがつながっていません"
+                    : MonitorLayout.parse(this, reply.target, reply.count) == null ? "その並べ方はできません" : null;
+            if (refusal != null) {
+                handler.post(() -> sayAndClose(refusal));
+                return;
+            }
+        }
+        if (reply.kind.startsWith("nav_") || reply.kind.equals("map_show")) {
+            String refusal = prepareMaps(reply);
+            if (refusal != null) {
+                handler.post(() -> sayAndClose(refusal));
+                return;
+            }
+        }
         if (reply.kind.startsWith("volume_")) {
             changeVolume(reply);      // before the reply, so that it is heard at the new level
         }
@@ -299,7 +401,45 @@ public class VoiceActivity extends Activity {
         });
     }
 
+    /** Returns what to say when it can't be done. */
+    private String prepareMaps(MusicAssistant.Reply reply) {
+        if (reply.kind.equals("nav_end")) {
+            return NavListener.isGuiding() ? null : "今は案内していません";
+        }
+        if (reply.kind.equals("nav_info")) {
+            return null;
+        }
+        if (reply.target.isEmpty()) {
+            return "場所が分かりませんでした";
+        }
+        if (reply.kind.equals("nav_start")) {
+            order = Guidance.to(this, reply.target, reply.stops, reply.avoid);
+        } else if (reply.kind.equals("nav_stop")) {
+            order = NavListener.isGuiding() ? Guidance.withStop(this, reply.target)
+                    : Guidance.to(this, reply.target, reply.stops, reply.avoid);
+            return order == null ? "今の行き先が分からないので、行き先から言ってください" : null;
+        }
+        return null;
+    }
+
+    private void openMaps(Intent intent) {
+        int display = getWindowManager().getDefaultDisplay().getDisplayId();
+        try {
+            startActivity(intent, MonitorGuardService.optionsFor(NavListener.MAPS, display).toBundle());
+            MonitorGuardService.afterSong(NavListener.MAPS);
+        } catch (ActivityNotFoundException exc) {
+            Log.w(TAG, "no Maps", exc);
+        }
+    }
+
     private void changeVolume(MusicAssistant.Reply reply) {
+        String key = MusicAssistant.VOLUME_KEYS.get(reply.target);
+        if (key != null) {
+            int before = AppVolume.get(this, key);
+            AppVolume.set(this, key, reply.kind.equals("volume_change") ? before + reply.count : reply.count);
+            Log.i(TAG, "volume of " + key + " " + before + " -> " + AppVolume.get(this, key));
+            return;
+        }
         int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         int now = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
         int steps = Math.round(reply.count * max / 100f);
@@ -377,9 +517,16 @@ public class VoiceActivity extends Activity {
         spoken = false;
         if (!speechReady) {
             waitingToSpeak = text;
-        } else if (speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply") != TextToSpeech.SUCCESS) {
+        } else if (speech.speak(text, TextToSpeech.QUEUE_FLUSH, voiceLevel(), "reply") != TextToSpeech.SUCCESS) {
             handler.postDelayed(this::speechEnded, 3000);      // no voice: leave time to read
         }
+    }
+
+    private Bundle voiceLevel() {
+        Bundle params = new Bundle();
+        float level = AppVolume.get(this, AppVolume.VOICE) / 100f;
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, level * level);
+        return params;
     }
 
     private void speechEnded() {
@@ -398,6 +545,16 @@ public class VoiceActivity extends Activity {
         if (playQuery != null) {
             play(playQuery);
         } else if (command != null) {
+            if (order != null && NavListener.end()) {
+                // Maps would ask whether to end the running guidance
+                command = null;
+                searched = false;
+                handler.postDelayed(() -> {
+                    openMaps(order.send(this));
+                    finish();
+                }, AFTER_GUIDANCE_MS);
+                return;
+            }
             control(command);
         }
         finish();
@@ -406,6 +563,22 @@ public class VoiceActivity extends Activity {
     /** Skips wait until our audio focus is gone; before that the player is still paused by us. */
     private void control(MusicAssistant.Reply reply) {
         switch (reply.kind) {
+            case "layout":
+                MonitorGuardService.arrange(MonitorLayout.parse(this, reply.target, reply.count));
+                break;
+            case "nav_start":
+            case "nav_stop":
+                openMaps(order.send(this));
+                break;
+            case "nav_end":
+                NavListener.end();
+                break;
+            case "map_show":
+                openMaps(Guidance.show(reply.target));
+                break;
+            case "drives":
+                startActivity(new Intent(this, DriveLogActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                break;
             case "next":
                 MediaKeys.send(this, KeyEvent.KEYCODE_MEDIA_NEXT, reply.count, AFTER_FOCUS_MS);
                 break;
@@ -432,6 +605,7 @@ public class VoiceActivity extends Activity {
                 .setPackage(MUSIC)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Display display = getWindowManager().getDefaultDisplay();
-        startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(display.getDisplayId()).toBundle());
+        startActivity(intent, MonitorGuardService.optionsFor(MUSIC, display.getDisplayId()).toBundle());
+        MonitorGuardService.afterSong(MUSIC);
     }
 }

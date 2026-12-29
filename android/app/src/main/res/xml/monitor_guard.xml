@@ -1,7 +1,9 @@
-<!-- Needs only the app name and display of each opened window, so window content is not requested. -->
+<!-- Needs only the app name and display of each opened window, so window content is not requested.
+     Gestures arrange the windows side by side. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
     android:canRetrieveWindowContent="false"
     android:description="@string/monitor_guard_description"
     android:notificationTimeout="0" />

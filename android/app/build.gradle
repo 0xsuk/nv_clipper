@@ -8,14 +8,32 @@ android {
 
     defaultConfig {
         applicationId 'com.nvclipper.android'
-        minSdk 26
+        minSdk 29
         targetSdk 35
         versionCode 1
         versionName '0.1.0-step1'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                targets 'engine_sound'
+                arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+            }
+        }
+    }
+
+    ndkVersion '27.2.12479018'
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1+'
+        }
     }
 }
 
 dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
     implementation 'com.google.android.gms:play-services-auth:22.0.0'
     implementation 'com.github.mik3y:usb-serial-for-android:3.8.1'
 }

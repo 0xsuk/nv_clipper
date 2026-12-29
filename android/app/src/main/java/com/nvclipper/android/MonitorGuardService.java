@@ -10,7 +10,15 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.view.WindowMetrics;
+import android.view.WindowInsets;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.view.MotionEvent;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
@@ -29,6 +37,8 @@ import android.widget.TextView;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -42,7 +52,7 @@ public class MonitorGuardService extends AccessibilityService {
     private static final int LAUNCH_ATTEMPTS = 6;
     private static final long LAUNCH_RETRY_MS = 1500;
     private static final long BAR_RETRY_MS = 500;
-    private static final int BAR_DP = 56;      // same height as the system taskbar
+    static final int BAR_DP = 56;      // same height as the system taskbar
 
     /** Dialogs, sign-in and system UI that allowed apps need. */
     private static final Set<String> SYSTEM_ALLOWED = new HashSet<>(Arrays.asList(
@@ -58,10 +68,16 @@ public class MonitorGuardService extends AccessibilityService {
     private DisplayManager displayManager;
     private int monitorId = Display.INVALID_DISPLAY;
     private int attemptsLeft;
-    private boolean clipperShown;
+    private boolean clipperShown;      // or whatever else belongs on the left
+    private static MonitorGuardService running;
+    private static MonitorLayout layout;
+    private WindowMover mover;
     private long lastKickMs;
     private WindowManager barWindowManager;
     private LinearLayout bar;
+    private VolumePanel volume;
+    private final Map<String, View> items = new LinkedHashMap<>();
+    private String front = "";
 
     private final Runnable launchTick = this::launchUntilShown;
     private final Runnable barTick = this::repairBar;
@@ -109,16 +125,22 @@ public class MonitorGuardService extends AccessibilityService {
         displayManager.registerDisplayListener(displayListener, handler);
         registerReceiver(unlockReceiver, new IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_NOT_EXPORTED);
         MonitorApps.listen(this, allowedListener);
+        AppVolume.start(this);
+        running = this;
+        mover = new WindowMover(this, name -> launch(name, monitorId));
         refreshMonitor();
     }
 
     @Override
     public void onDestroy() {
+        running = null;
         handler.removeCallbacksAndMessages(null);
         if (displayManager != null) {
             displayManager.unregisterDisplayListener(displayListener);
             unregisterReceiver(unlockReceiver);
             MonitorApps.unlisten(this, allowedListener);
+            WakeListener.stop(this);
+            mover.close();
         }
         removeBar();
         super.onDestroy();
@@ -143,7 +165,12 @@ public class MonitorGuardService extends AccessibilityService {
         removeBar();
         monitorId = id;
         clipperShown = false;
-        if (id != Display.INVALID_DISPLAY) {
+        layout = MonitorLayout.single(getPackageName());
+        if (id == Display.INVALID_DISPLAY) {
+            WakeListener.stop(this);
+            DriveLogService.stop(this);
+        } else {
+            WakeListener.start(this, this, () -> openVoice(VoiceActivity.MODE_WAKE));
             handler.postDelayed(barTick, BAR_RETRY_MS);
             startLaunching(1000);
         }
@@ -166,11 +193,72 @@ public class MonitorGuardService extends AccessibilityService {
         if (first) {
             clipperShown = false;
         }
-        launch(getPackageName());
+        launchAll();
         handler.postDelayed(launchTick, LAUNCH_RETRY_MS);
     }
 
-    private void launch(String packageName) {
+    /** True when there is a monitor to arrange. */
+    static boolean canArrange() {
+        return running != null && running.monitorId != Display.INVALID_DISPLAY;
+    }
+
+    static void arrange(MonitorLayout wanted) {
+        if (canArrange()) {
+            layout = wanted;
+            running.clipperShown = false;
+            running.startLaunching(0);
+            running.markFront(wanted.panes.get(0));
+        }
+    }
+
+    static boolean keepsOnPhone(String packageName) {
+        return canArrange() && layout.onPhone.contains(packageName);
+    }
+
+    /** For opening a song: in its own half if it has one, and never under the others. */
+    static ActivityOptions optionsFor(String packageName, int displayId) {
+        ActivityOptions options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId);
+        if (canArrange() && displayId == running.monitorId) {
+            options.setLaunchBounds(layout.place(packageName, running.freeArea()));
+        }
+        return options;
+    }
+
+    /** A song was opened: music gets the whole monitor, or its half, or a split screen without it comes back. */
+    static void afterSong(String packageName) {
+        if (!canArrange()) {
+            return;
+        }
+        MonitorLayout before = layout;
+        boolean split = before.panes.size() == 2;
+        running.handler.postDelayed(() -> {
+            if (canArrange() && layout == before) {
+                arrange(split ? before : MonitorLayout.single(packageName));
+            }
+        }, split ? 3000 : 1500);
+    }
+
+    private void launchAll() {
+        for (String name : layout.onPhone) {
+            launch(name, Display.DEFAULT_DISPLAY);
+        }
+        mover.arrange(layout, monitorId, freeArea());
+    }
+
+    /** The monitor without the status bar and our own bar. */
+    private Rect freeArea() {
+        // A plain display context would answer with the phone's own screen
+        Context context = createWindowContext(displayManager.getDisplay(monitorId),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null);
+        WindowMetrics metrics = context.getSystemService(WindowManager.class).getMaximumWindowMetrics();
+        Rect area = new Rect(metrics.getBounds());
+        area.top += metrics.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top;
+        area.bottom -= dp(context, BAR_DP);
+        Log.i(TAG, "free area " + area.toShortString());
+        return area;
+    }
+
+    private void launch(String packageName, int displayId) {
         Intent intent = packageName.equals(getPackageName())
                 ? new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 : getPackageManager().getLaunchIntentForPackage(packageName);
@@ -179,7 +267,7 @@ public class MonitorGuardService extends AccessibilityService {
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
-            startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(monitorId).toBundle());
+            startActivity(intent, optionsFor(packageName, displayId).toBundle());
         } catch (RuntimeException exc) {
             Log.w(TAG, "could not open " + packageName, exc);
         }
@@ -198,11 +286,11 @@ public class MonitorGuardService extends AccessibilityService {
         }
     }
 
-    private void openVoice() {
+    private void openVoice(String mode) {
         if (monitorId == Display.INVALID_DISPLAY) {
             return;
         }
-        startActivity(new Intent(this, VoiceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        startActivity(VoiceActivity.intent(this, mode).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 ActivityOptions.makeBasic().setLaunchDisplayId(monitorId).toBundle());
     }
 
@@ -219,11 +307,18 @@ public class MonitorGuardService extends AccessibilityService {
         String name = event.getPackageName().toString();
         if (name.equals(getPackageName())) {
             if (MonitorApps.isActivity(this, name, event.getClassName())) {
-                clipperShown = true;
+                clipperShown |= name.equals(layout.panes.get(0));
+                if (!VoiceActivity.class.getName().contentEquals(event.getClassName())) {
+                    markFront(name);
+                }
             }
             return;
         }
         if (SYSTEM_ALLOWED.contains(name) || isKeyboard(name) || MonitorApps.allowed(this).contains(name)) {
+            clipperShown |= name.equals(layout.panes.get(0));
+            if (items.containsKey(name)) {
+                markFront(name);
+            }
             return;
         }
         // The launcher package also owns the taskbar, so only its real home screen counts.
@@ -256,14 +351,17 @@ public class MonitorGuardService extends AccessibilityService {
         barWindowManager = (WindowManager) context.getSystemService(WINDOW_SERVICE);
         bar = new LinearLayout(context);
         bar.setGravity(Gravity.CENTER);
-        bar.setBackgroundColor(Color.parseColor("#0F1115"));
+        bar.setBackgroundColor(Color.BLACK);
+        items.clear();
 
-        addText(context, "◀", "Back", v -> performGlobalAction(GLOBAL_ACTION_BACK));
+        addIcon(context, R.drawable.ic_back, "Back", v -> goBack());
         addApp(context, getPackageName());
         for (String name : MonitorApps.allowed(this)) {
             addApp(context, name);
         }
-        addText(context, "🎤", "Voice", v -> openVoice());
+        addIcon(context, R.drawable.ic_volume, getString(R.string.volume), v -> toggleVolume());
+        addVoice(context);
+        markFront(front);
 
         WindowManager.LayoutParams barParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -284,6 +382,7 @@ public class MonitorGuardService extends AccessibilityService {
     }
 
     private void removeBar() {
+        closeVolume();
         if (bar == null) {
             return;
         }
@@ -305,34 +404,123 @@ public class MonitorGuardService extends AccessibilityService {
         } catch (PackageManager.NameNotFoundException exc) {
             return;
         }
+        View view = symbol(context, packageName.equals(getPackageName()) ? getDrawable(R.drawable.ic_gauge) : plain(icon),
+                label, v -> {
+                    closeVolume();
+                    arrange(MonitorLayout.single(packageName));
+                });
+        items.put(packageName, view);
+    }
+
+    /** The app's one-coloured icon where it has one, so that the bar stays quiet. */
+    private static Drawable plain(Drawable icon) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && icon instanceof AdaptiveIconDrawable) {
+            Drawable single = ((AdaptiveIconDrawable) icon).getMonochrome();
+            if (single != null) {
+                // Adaptive icons keep a wide empty border
+                return new InsetDrawable(single.mutate(), -0.32f);
+            }
+        }
+        return icon;
+    }
+
+    private void addIcon(Context context, int drawable, String description, View.OnClickListener action) {
+        symbol(context, getDrawable(drawable), description, action);
+    }
+
+    private View symbol(Context context, Drawable icon, CharSequence description, View.OnClickListener action) {
+        boolean ownColours = icon instanceof AdaptiveIconDrawable;
         ImageView view = new ImageView(context);
         view.setImageDrawable(icon);
-        view.setContentDescription(label);
-        int pad = dp(context, 6);
-        view.setPadding(pad, pad, pad, pad);
-        view.setOnClickListener(v -> launch(packageName));
-        addItem(context, view);
-    }
-
-    private void addText(Context context, String symbol, String description, View.OnClickListener action) {
-        TextView view = new TextView(context);
-        view.setText(symbol);
-        view.setTextColor(Color.WHITE);
-        view.setTextSize(20);
-        view.setGravity(Gravity.CENTER);
+        if (!ownColours) {
+            view.setColorFilter(Look.TEXT);
+        }
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         view.setContentDescription(description);
         view.setOnClickListener(action);
-        addItem(context, view);
+        int side = dp(context, 26);
+        int top = dp(context, 14);
+        view.setPadding(side, top, side, top);
+        bar.addView(view, new LinearLayout.LayoutParams(dp(context, 80), LinearLayout.LayoutParams.MATCH_PARENT));
+        return view;
     }
 
-    private void addItem(Context context, View view) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.parseColor("#20242C"));
-        background.setCornerRadius(dp(context, 12));
-        view.setBackground(background);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(context, 64), dp(context, 48));
-        params.setMargins(dp(context, 8), 0, dp(context, 8), 0);
-        bar.addView(view, params);
+    /** A red line over the app that is in front, or over both halves. */
+    private void markFront(String packageName) {
+        front = packageName;
+        for (Map.Entry<String, View> item : items.entrySet()) {
+            boolean here = layout.panes.contains(packageName) ? layout.panes.contains(item.getKey())
+                    : item.getKey().equals(packageName);
+            LayerDrawable line = new LayerDrawable(new Drawable[]{new ColorDrawable(here ? Look.RED : Color.TRANSPARENT)});
+            line.setLayerGravity(0, Gravity.TOP | Gravity.FILL_HORIZONTAL);
+            line.setLayerHeight(0, dp(item.getValue().getContext(), 3));
+            item.getValue().setBackground(line);
+        }
+    }
+
+    private void goBack() {
+        if (volume != null) {
+            closeVolume();
+        } else {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+        }
+    }
+
+    private void toggleVolume() {
+        if (volume != null) {
+            closeVolume();
+            return;
+        }
+        Context context = bar.getContext();
+        VolumePanel panel = new VolumePanel(context);
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                dp(context, 540), WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.BOTTOM | Gravity.START;
+        params.y = dp(context, BAR_DP);
+        params.setTitle("NV Clipper volume");
+        params.setFitInsetsTypes(0);
+        panel.setOnTouchListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_OUTSIDE) {
+                handler.postDelayed(this::closeVolume, 150);      // after a tap on the bar's own button
+            }
+            return false;
+        });
+        try {
+            barWindowManager.addView(panel, params);
+            volume = panel;
+        } catch (RuntimeException exc) {
+            Log.w(TAG, "could not show the volumes", exc);
+        }
+    }
+
+    private void closeVolume() {
+        if (volume != null) {
+            try {
+                barWindowManager.removeViewImmediate(volume);
+            } catch (RuntimeException exc) {
+                Log.w(TAG, "the volumes were already gone", exc);
+            }
+            volume = null;
+        }
+    }
+
+    /** Everything beside the icons is one talk button, easy to hit without looking. */
+    private void addVoice(Context context) {
+        ImageView view = new ImageView(context);
+        view.setImageDrawable(getDrawable(R.drawable.ic_mic));
+        view.setColorFilter(Look.TEXT);
+        view.setScaleType(ImageView.ScaleType.CENTER);
+        view.setContentDescription(getString(R.string.talk));
+        HoldToTalk.attach(view, this::openVoice);
+        View edge = new View(context);
+        edge.setBackgroundColor(Look.LINE);
+        bar.addView(edge, new LinearLayout.LayoutParams(dp(context, 1), LinearLayout.LayoutParams.MATCH_PARENT));
+        bar.addView(view, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
     }
 
     private static int dp(Context context, int value) {

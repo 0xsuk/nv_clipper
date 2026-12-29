@@ -49,11 +49,27 @@ public class MonitorSettingsActivity extends Activity implements PlaylistSync.Li
         accessibility.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         list.addView(accessibility);
 
+        Button notices = new Button(this);
+        notices.setText(R.string.open_notices);
+        notices.setAllCaps(false);
+        notices.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        list.addView(notices);
+
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);      // keys are typed here
         addKeyField(list, R.string.openai_key, MusicAssistant.KEY_OPENAI);
         addKeyField(list, R.string.youtube_key, MusicAssistant.KEY_YOUTUBE);
         addSyncButton(list);
         addPlaylistField(list);
+        Button wake = new Button(this);
+        wake.setText(R.string.record_wake);
+        wake.setOnClickListener(v -> startActivity(new Intent(this, WakeRecorderActivity.class)));
+        list.addView(wake);
+        CheckBox listen = new CheckBox(this);
+        listen.setText(R.string.wake_on);
+        listen.setTextSize(17);
+        listen.setChecked(WakeListener.isOn(this));
+        listen.setOnCheckedChangeListener((view, checked) -> WakeListener.setOn(this, checked));
+        list.addView(listen);
 
         PackageManager pm = getPackageManager();
         Set<String> allowed = MonitorApps.allowed(this);
