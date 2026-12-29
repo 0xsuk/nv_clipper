@@ -138,6 +138,15 @@ The microphone button in the monitor bar plays a song or one of your own playlis
 3. A song is looked up with the YouTube Data API; a playlist ID comes from the stored list.
 4. `https://music.youtube.com/watch?v=ID` (or `?list=ID`) is opened on the monitor, which starts playback.
 
+It also handles playback ("next", "three songs back", "stop", "resume") through media keys, and picks inside a
+playlist or the liked songs ("liked this week", "Queen songs I liked", "the last song of X"). For these the model calls
+`find_songs` with conditions only, and the app searches and plays, so song names are not sent. Names go to the model only
+when it has to read them to choose. Likes are kept in `files/likes.json`; new ones are read each time, all of them daily.
+
+- YouTube Music ignores the position in a playlist link, so picked songs are opened as a temporary playlist made by the
+  undocumented `youtube.com/watch_videos?video_ids=...` (50 songs at most).
+- To test without speaking, write `cache/request.txt` with `adb shell run-as com.nvclipper.android` and press the button.
+
 The app stops after 100 requests a day. Limits and models are constants in `MusicAssistant.java`.
 
 Setup, in "Monitor apps" on the phone:

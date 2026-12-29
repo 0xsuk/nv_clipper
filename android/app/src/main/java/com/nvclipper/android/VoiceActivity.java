@@ -21,6 +21,7 @@ import android.speech.tts.Voice;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -30,6 +31,10 @@ import java.io.IOException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,6 +46,7 @@ public class VoiceActivity extends Activity {
     private static final float SPEECH_RATE = 1.25f;
     private static final String MUSIC = "com.google.android.apps.youtube.music";
 
+    private static final int AFTER_FOCUS_MS = 700;
     private static final int POLL_MS = 100;
     private static final int PAUSE_MS = 1200;
     private static final int NO_SPEECH_MS = 6000;
@@ -64,6 +70,7 @@ public class VoiceActivity extends Activity {
     private boolean spoken;
     private boolean searched;
     private String playQuery;
+    private MusicAssistant.Reply command;
     private String problem;
 
     @Override
@@ -126,7 +133,28 @@ public class VoiceActivity extends Activity {
 
     // --- listening ---
 
+    /** Test aid: a typed request left in the private cache folder (adb run-as) replaces one recording. */
+    private boolean useTypedRequest() {
+        File typed = new File(getCacheDir(), "request.txt");
+        if (!typed.exists()) {
+            return false;
+        }
+        worker.execute(() -> {
+            try {
+                String text = new String(Files.readAllBytes(typed.toPath()), StandardCharsets.UTF_8).trim();
+                typed.delete();
+                answer(text);
+            } catch (Exception exc) {
+                fail(exc);
+            }
+        });
+        return true;
+    }
+
     private void listen() {
+        if (useTypedRequest()) {
+            return;
+        }
         clip = new File(getCacheDir(), "voice.m4a");
         recorder = new MediaRecorder();
         try {
@@ -226,6 +254,7 @@ public class VoiceActivity extends Activity {
         }
         handler.post(() -> label.setText(heard));
         MusicAssistant.Reply reply = MusicAssistant.ask(this, heard);
+        Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count);
         handler.post(() -> say(reply.say));
         String found = null;
         String trouble = null;
@@ -242,12 +271,25 @@ public class VoiceActivity extends Activity {
                 Log.w(TAG, "song search failed", exc);
                 trouble = "曲の検索に失敗しました";
             }
+        } else if (reply.kind.equals("songs")) {
+            List<String> ids = new ArrayList<>();
+            for (YouTubeLibrary.Song song : reply.songs) {
+                ids.add(song.id);
+            }
+            try {
+                found = ids.isEmpty() ? null : YouTubeLibrary.queue(ids);
+                trouble = ids.isEmpty() ? "曲が見つかりませんでした" : null;
+            } catch (IOException exc) {
+                Log.w(TAG, "queue failed", exc);
+                trouble = "曲をまとめて流せませんでした";
+            }
         }
         String query = found;
         String failure = trouble;
         handler.post(() -> {
             searched = true;
             playQuery = query;
+            command = reply;
             problem = failure;
             finishWhenDone();
         });
@@ -336,8 +378,34 @@ public class VoiceActivity extends Activity {
         }
         if (playQuery != null) {
             play(playQuery);
+        } else if (command != null) {
+            control(command);
         }
         finish();
+    }
+
+    /** Skips wait until our audio focus is gone; before that the player is still paused by us. */
+    private void control(MusicAssistant.Reply reply) {
+        switch (reply.kind) {
+            case "next":
+                MediaKeys.send(this, KeyEvent.KEYCODE_MEDIA_NEXT, reply.count, AFTER_FOCUS_MS);
+                break;
+            case "previous":
+                // The first press only returns to the start of the current song.
+                MediaKeys.send(this, KeyEvent.KEYCODE_MEDIA_PREVIOUS, reply.count + 1, AFTER_FOCUS_MS);
+                break;
+            case "restart":
+                MediaKeys.send(this, KeyEvent.KEYCODE_MEDIA_PREVIOUS, 1, AFTER_FOCUS_MS);
+                break;
+            case "pause":
+                MediaKeys.send(this, KeyEvent.KEYCODE_MEDIA_PAUSE, 1, AFTER_FOCUS_MS);
+                break;
+            case "resume":
+                MediaKeys.send(this, KeyEvent.KEYCODE_MEDIA_PLAY, 1, AFTER_FOCUS_MS);
+                break;
+            default:
+                break;
+        }
     }
 
     private void play(String query) {

@@ -13,10 +13,15 @@ import com.google.android.gms.auth.api.identity.ClearTokenRequest;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
+import com.google.android.gms.tasks.Tasks;
 
+import java.io.IOException;
 import java.util.Collections;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Copies the names and ids of the user's own YouTube playlists, private ones included. Read-only access. */
 final class PlaylistSync {
@@ -54,6 +59,26 @@ final class PlaylistSync {
                     Log.w(TAG, "authorization failed", exc);
                     listener.failed(String.valueOf(exc.getMessage()));
                 });
+    }
+
+    /** For worker threads. Fails if the user has not signed in. */
+    static String tokenBlocking(Context context) throws IOException {
+        AuthorizationRequest request = AuthorizationRequest.builder()
+                .setRequestedScopes(Collections.singletonList(READ_YOUTUBE)).build();
+        try {
+            AuthorizationResult result = Tasks.await(
+                    Identity.getAuthorizationClient(context.getApplicationContext()).authorize(request),
+                    10, TimeUnit.SECONDS);
+            if (!result.hasResolution() && result.getAccessToken() != null) {
+                return result.getAccessToken();
+            }
+        } catch (ExecutionException | TimeoutException exc) {
+            throw new IOException("authorization failed", exc);
+        } catch (InterruptedException exc) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", exc);
+        }
+        throw new MusicAssistant.Trouble("スマホの画面で、グーグルのログインをしてください", "sign-in needed");
     }
 
     static void consentReturned(Context context, Intent data, Listener listener) {
@@ -98,6 +123,11 @@ final class PlaylistSync {
             try {
                 int count = MusicAssistant.downloadPlaylists(app, token);
                 MAIN.post(() -> listener.finished(count));
+                try {
+                    YouTubeLibrary.rebuildLikesIfOld(app);
+                } catch (IOException exc) {
+                    Log.w(TAG, "likes not refreshed", exc);      // the next use tries again
+                }
             } catch (Exception exc) {
                 Log.w(TAG, "download failed", exc);
                 // Google may have handed out a cached token that no longer works.
