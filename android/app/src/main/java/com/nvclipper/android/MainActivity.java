@@ -1,6 +1,7 @@
 package com.nvclipper.android;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -12,16 +13,20 @@ import android.graphics.drawable.GradientDrawable;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -59,6 +64,11 @@ public class MainActivity extends Activity {
     private UsbSerialPort serialPort;
     private Thread readerThread;
     private volatile boolean reading;
+    private volatile int connectionGeneration;
+    private boolean uiActive;
+    private boolean reconnectOnStart;
+    private String reconnectDeviceName;
+    private boolean renderScheduled;
     private boolean dark;
 
     private LinearLayout root;
@@ -138,8 +148,41 @@ public class MainActivity extends Activity {
         buildUi();
         registerUsbReceiver();
         scanUsb();
-        clockTicker.run();
-        freshnessTicker.run();
+        returnToMonitor(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        returnToMonitor(intent);
+    }
+
+    /** Plugging in USB opens the app on the phone. If the monitor is there, go back to it. */
+    private void returnToMonitor(Intent intent) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+                || intent == null || !UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
+            return;
+        }
+        Display monitor = MonitorApps.findMonitor(this);
+        Display current = getDisplay();
+        if (monitor == null || current == null || current.getDisplayId() == monitor.getDisplayId()) {
+            return;
+        }
+        startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                ActivityOptions.makeBasic().setLaunchDisplayId(monitor.getDisplayId()).toBundle());
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        uiActive = true;
+        startUiTickers();
+        scanUsb();
+        if (reconnectOnStart) {
+            setStatus("Reconnecting CAN adapter...");
+            mainHandler.postDelayed(this::tryReconnectAfterResume, 300);
+        }
     }
 
     @Override
@@ -149,11 +192,57 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        uiActive = false;
+        if (serialPort != null) {
+            reconnectOnStart = true;
+            reconnectDeviceName = selectedEntry == null ? null : selectedEntry.device.getDeviceName();
+            disconnectSerial(true);
+        }
+        stopUiTickers();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
         unregisterReceiver(usbReceiver);
         disconnectSerial(true);
         super.onDestroy();
+    }
+
+    private void startUiTickers() {
+        mainHandler.removeCallbacks(clockTicker);
+        mainHandler.removeCallbacks(freshnessTicker);
+        clockTicker.run();
+        freshnessTicker.run();
+    }
+
+    private void stopUiTickers() {
+        mainHandler.removeCallbacks(clockTicker);
+        mainHandler.removeCallbacks(freshnessTicker);
+        renderScheduled = false;
+    }
+
+    private void tryReconnectAfterResume() {
+        if (!uiActive || !reconnectOnStart || serialPort != null) {
+            return;
+        }
+        if (reconnectDeviceName != null) {
+            for (DeviceEntry entry : entries) {
+                if (entry.device.getDeviceName().equals(reconnectDeviceName)) {
+                    selectedEntry = entry;
+                    break;
+                }
+            }
+        }
+        if (selectedEntry != null && selectedEntry.driver != null && usbManager.hasPermission(selectedEntry.device)) {
+            reconnectOnStart = false;
+            connectSerial();
+        } else {
+            setStatus("Reconnect waiting: USB adapter or permission is not ready.");
+            renderUsbState();
+        }
     }
 
     private void configureWindow() {
@@ -175,77 +264,160 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        FrameLayout shell = new FrameLayout(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(22), dp(28), dp(22), dp(28));
+        root.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        int baseLeft = dp(landscape ? 28 : 18);
+        int baseTop = dp(landscape ? 20 : 14);
+        int baseRight = dp(18);
+        int baseBottom = dp(landscape ? 20 : 18);
+        root.setPadding(baseLeft, baseTop, baseRight, baseBottom);
         scroll.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT
         ));
-        setContentView(scroll);
-
-        LinearLayout top = horizontal();
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(top, matchWrap());
-
-        LinearLayout titleGroup = vertical();
-        top.addView(titleGroup, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        TextView kicker = text("SLCAN / PIXEL 9A", 12, true);
-        kicker.setLetterSpacing(0.14f);
-        titleGroup.addView(kicker, matchWrap());
-        TextView title = text("NV Clipper", 38, true);
-        title.setIncludeFontPadding(false);
-        titleGroup.addView(title, matchWrap());
+        shell.addView(scroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
 
         themeButton = button("Dark");
         themeButton.setOnClickListener(v -> {
             dark = !dark;
             applyTheme();
         });
-        top.addView(themeButton, new LinearLayout.LayoutParams(dp(86), dp(54)));
+        if (!landscape) {
+            FrameLayout.LayoutParams themeParams = new FrameLayout.LayoutParams(dp(70), dp(44), Gravity.TOP | Gravity.RIGHT);
+            themeParams.setMargins(0, dp(10), dp(10), 0);
+            shell.addView(themeButton, themeParams);
+        }
+        shell.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top;
+            int bottom;
+            int left;
+            int right;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+                left = bars.left;
+                right = bars.right;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+                left = insets.getSystemWindowInsetLeft();
+                right = insets.getSystemWindowInsetRight();
+            }
+            root.setPadding(baseLeft + left, baseTop + top, baseRight + right, baseBottom + bottom);
+            if (!landscape) {
+                FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) themeButton.getLayoutParams();
+                params.setMargins(0, top + dp(10), right + dp(10), 0);
+                themeButton.setLayoutParams(params);
+            }
+            return insets;
+        });
+        setContentView(shell);
 
+        if (landscape) {
+            buildLandscapeContent();
+        } else {
+            buildPortraitContent();
+        }
+
+        applyTheme();
+    }
+
+    private void buildPortraitContent() {
+        LinearLayout clockRow = buildClockRow(100, 86);
+        root.addView(clockRow, matchWrap());
+
+        LinearLayout gaugeCard = buildGaugeCard(dp(292), 52, 13);
+        LinearLayout.LayoutParams gaugeParams = matchWrap();
+        gaugeParams.setMargins(0, dp(12), 0, dp(10));
+        root.addView(gaugeCard, gaugeParams);
+
+        addControlsAndData(root, false);
+    }
+
+    private void buildLandscapeContent() {
+        LinearLayout left = vertical();
+        LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f);
+        leftParams.setMargins(0, 0, dp(14), 0);
+        root.addView(left, leftParams);
+
+        LinearLayout right = vertical();
+        root.addView(right, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        LinearLayout clockRow = buildClockRow(160, 0);
+        LinearLayout.LayoutParams themeParams = new LinearLayout.LayoutParams(dp(70), dp(44));
+        themeParams.setMargins(dp(12), 0, 0, 0);
+        clockRow.addView(themeButton, themeParams);
+        left.addView(clockRow, matchWrap());
+        LinearLayout gaugeCard = buildGaugeCard(dp(292), 52, 13);
+        LinearLayout.LayoutParams gaugeParams = matchWrap();
+        gaugeParams.setMargins(0, dp(10), 0, dp(10));
+        left.addView(gaugeCard, gaugeParams);
+
+        statusText = text("Select USB-CAN adapter, grant permission, then connect.", 16, false);
+        LinearLayout.LayoutParams statusParams = matchWrap();
+        statusParams.setMargins(0, 0, 0, dp(10));
+        left.addView(statusText, statusParams);
+
+        warningText = text("Check tire pressure on the front left wheel.", 17, true);
+        warningText.setPadding(dp(18), dp(16), dp(18), dp(16));
+        left.addView(warningText, matchWrap());
+
+        addControlsAndData(right, true);
+    }
+
+    private LinearLayout buildClockRow(int dateWidthDp, int rightPaddingDp) {
         LinearLayout clockRow = horizontal();
         clockRow.setGravity(Gravity.BOTTOM);
-        LinearLayout.LayoutParams clockRowParams = matchWrap();
-        clockRowParams.setMargins(0, dp(16), 0, 0);
-        root.addView(clockRow, clockRowParams);
+        clockRow.setPadding(0, 0, dp(rightPaddingDp), 0);
+
         clockText = text("--:--", 58, true);
         clockText.setIncludeFontPadding(false);
         clockRow.addView(clockText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         dateText = text("--", 14, false);
         dateText.setGravity(Gravity.RIGHT | Gravity.BOTTOM);
-        clockRow.addView(dateText, new LinearLayout.LayoutParams(dp(126), LinearLayout.LayoutParams.WRAP_CONTENT));
+        clockRow.addView(dateText, new LinearLayout.LayoutParams(dp(dateWidthDp), LinearLayout.LayoutParams.WRAP_CONTENT));
+        return clockRow;
+    }
 
+    private LinearLayout buildGaugeCard(int gaugeHeight, int rpmSp, int unitSp) {
         LinearLayout gaugeCard = card();
         gaugeCard.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams gaugeParams = matchWrap();
-        gaugeParams.setMargins(0, dp(18), 0, dp(14));
-        root.addView(gaugeCard, gaugeParams);
 
         gaugeView = new GaugeView(this);
         LinearLayout.LayoutParams gaugeViewParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(340)
+                gaugeHeight
         );
         gaugeCard.addView(gaugeView, gaugeViewParams);
-        rpmText = text("0", 56, true);
+        rpmText = text("0", rpmSp, true);
         rpmText.setGravity(Gravity.CENTER);
         rpmText.setIncludeFontPadding(false);
         gaugeCard.addView(rpmText, matchWrap());
-        TextView rpmUnit = text("RPM", 13, true);
+        TextView rpmUnit = text("RPM", unitSp, true);
         rpmUnit.setGravity(Gravity.CENTER);
         rpmUnit.setLetterSpacing(0.26f);
         gaugeCard.addView(rpmUnit, matchWrap());
+        return gaugeCard;
+    }
 
-        statusText = text("Select USB-CAN adapter, grant permission, then connect.", 16, false);
-        LinearLayout.LayoutParams statusParams = matchWrap();
-        statusParams.setMargins(0, 0, 0, dp(12));
-        root.addView(statusText, statusParams);
+    private void addControlsAndData(LinearLayout parent, boolean landscape) {
+        if (!landscape) {
+            statusText = text("Select USB-CAN adapter, grant permission, then connect.", 16, false);
+            LinearLayout.LayoutParams statusParams = matchWrap();
+            statusParams.setMargins(0, 0, 0, dp(10));
+            parent.addView(statusText, statusParams);
+        }
 
         LinearLayout actions = horizontal();
-        root.addView(actions, matchWrap());
+        parent.addView(actions, matchWrap());
         Button scanButton = button("Scan");
         scanButton.setOnClickListener(v -> scanUsb());
         actions.addView(scanButton, new LinearLayout.LayoutParams(0, dp(56), 1));
@@ -266,59 +438,68 @@ public class MainActivity extends Activity {
         right.setMargins(dp(10), 0, 0, 0);
         actions.addView(connectButton, right);
 
+        if (!landscape) {
+            Button monitorButton = button("Monitor apps");
+            monitorButton.setOnClickListener(v -> startActivity(new Intent(this, MonitorSettingsActivity.class)));
+            LinearLayout.LayoutParams monitorParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            monitorParams.setMargins(0, dp(10), 0, 0);
+            parent.addView(monitorButton, monitorParams);
+        }
+
         LinearLayout infoGrid = horizontal();
         LinearLayout.LayoutParams gridParams = matchWrap();
-        gridParams.setMargins(0, dp(14), 0, 0);
-        root.addView(infoGrid, gridParams);
-        infoGrid.addView(metricCard("Average Fuel Economy", "28.6 MPG"), new LinearLayout.LayoutParams(0, dp(108), 1));
-        LinearLayout.LayoutParams gridRight = new LinearLayout.LayoutParams(0, dp(108), 1);
+        gridParams.setMargins(0, dp(landscape ? 10 : 12), 0, 0);
+        parent.addView(infoGrid, gridParams);
+        infoGrid.addView(metricCard("Average Fuel Economy", "28.6 MPG"), new LinearLayout.LayoutParams(0, dp(landscape ? 92 : 96), 1));
+        LinearLayout.LayoutParams gridRight = new LinearLayout.LayoutParams(0, dp(landscape ? 92 : 96), 1);
         gridRight.setMargins(dp(10), 0, 0, 0);
         lightsText = metricValueCard(infoGrid, "Headlights", "--", gridRight);
 
         LinearLayout stateGrid = horizontal();
         LinearLayout.LayoutParams stateGridParams = matchWrap();
         stateGridParams.setMargins(0, dp(10), 0, 0);
-        root.addView(stateGrid, stateGridParams);
-        parkingText = metricValueCard(stateGrid, "Parking Brake", "--", new LinearLayout.LayoutParams(0, dp(108), 1));
-        LinearLayout.LayoutParams stateRight = new LinearLayout.LayoutParams(0, dp(108), 1);
+        parent.addView(stateGrid, stateGridParams);
+        parkingText = metricValueCard(stateGrid, "Parking Brake", "--", new LinearLayout.LayoutParams(0, dp(landscape ? 92 : 96), 1));
+        LinearLayout.LayoutParams stateRight = new LinearLayout.LayoutParams(0, dp(landscape ? 92 : 96), 1);
         stateRight.setMargins(dp(10), 0, 0, 0);
         sourceText = metricValueCard(stateGrid, "Source", "--", stateRight);
 
         LinearLayout rawGrid = horizontal();
         LinearLayout.LayoutParams rawGridParams = matchWrap();
         rawGridParams.setMargins(0, dp(10), 0, 0);
-        root.addView(rawGrid, rawGridParams);
-        rawText = metricValueCard(rawGrid, "Raw RPM", "--", new LinearLayout.LayoutParams(0, dp(108), 1));
-        LinearLayout.LayoutParams ageRight = new LinearLayout.LayoutParams(0, dp(108), 1);
+        parent.addView(rawGrid, rawGridParams);
+        rawText = metricValueCard(rawGrid, "Raw RPM", "--", new LinearLayout.LayoutParams(0, dp(landscape ? 92 : 96), 1));
+        LinearLayout.LayoutParams ageRight = new LinearLayout.LayoutParams(0, dp(landscape ? 92 : 96), 1);
         ageRight.setMargins(dp(10), 0, 0, 0);
         ageText = metricValueCard(rawGrid, "Age", "--", ageRight);
 
-        warningText = text("Check tire pressure on the front left wheel.", 17, true);
-        warningText.setPadding(dp(18), dp(18), dp(18), dp(18));
-        LinearLayout.LayoutParams warningParams = matchWrap();
-        warningParams.setMargins(0, dp(14), 0, 0);
-        root.addView(warningText, warningParams);
+        if (!landscape) {
+            warningText = text("Check tire pressure on the front left wheel.", 17, true);
+            warningText.setPadding(dp(18), dp(18), dp(18), dp(18));
+            LinearLayout.LayoutParams warningParams = matchWrap();
+            warningParams.setMargins(0, dp(12), 0, 0);
+            parent.addView(warningText, warningParams);
+        }
 
         usbDetailText = text("USB: --", 13, false);
         usbDetailText.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams usbParams = matchWrap();
-        usbParams.setMargins(0, dp(14), 0, 0);
-        root.addView(usbDetailText, usbParams);
+        usbParams.setMargins(0, dp(landscape ? 10 : 12), 0, 0);
+        parent.addView(usbDetailText, usbParams);
 
         TextView devicesTitle = text("USB Devices", 18, true);
         LinearLayout.LayoutParams devicesTitleParams = matchWrap();
-        devicesTitleParams.setMargins(0, dp(18), 0, dp(8));
-        root.addView(devicesTitle, devicesTitleParams);
+        devicesTitleParams.setMargins(0, dp(landscape ? 10 : 14), 0, dp(8));
+        parent.addView(devicesTitle, devicesTitleParams);
         deviceList = vertical();
-        root.addView(deviceList, matchWrap());
+        parent.addView(deviceList, matchWrap());
 
         framesText = text("Frames: --", 13, false);
         framesText.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams framesParams = matchWrap();
-        framesParams.setMargins(0, dp(14), 0, 0);
-        root.addView(framesText, framesParams);
-
-        applyTheme();
+        framesParams.setMargins(0, dp(landscape ? 10 : 12), 0, 0);
+        parent.addView(framesText, framesParams);
     }
 
     private LinearLayout metricCard(String label, String value) {
@@ -489,7 +670,7 @@ public class MainActivity extends Activity {
             serialPort = port;
             resetVehicleState();
             setupSlcan(port);
-            startReaderThread(port);
+            startReaderThread(port, ++connectionGeneration);
             setStatus("SLCAN open. Waiting for CAN frames 0x124 / 0x13F / 0x3D0.");
         } catch (IOException | RuntimeException exc) {
             safeClose(port, connection);
@@ -513,23 +694,23 @@ public class MainActivity extends Activity {
         port.write(command.getBytes(StandardCharsets.US_ASCII), 500);
     }
 
-    private void startReaderThread(UsbSerialPort port) {
+    private void startReaderThread(UsbSerialPort port, int generation) {
         reading = true;
-        readerThread = new Thread(() -> readLoop(port), "slcan-reader");
+        readerThread = new Thread(() -> readLoop(port, generation), "slcan-reader");
         readerThread.start();
     }
 
-    private void readLoop(UsbSerialPort port) {
+    private void readLoop(UsbSerialPort port, int generation) {
         byte[] buffer = new byte[256];
         StringBuilder line = new StringBuilder(96);
         try {
-            while (reading) {
+            while (reading && generation == connectionGeneration) {
                 int count = port.read(buffer, 200);
                 for (int i = 0; i < count; i++) {
                     char c = (char) (buffer[i] & 0xFF);
                     if (c == '\r' || c == '\n') {
                         if (line.length() > 0) {
-                            processSlcanLine(line.toString());
+                            processSlcanLine(line.toString(), generation);
                             line.setLength(0);
                         }
                     } else if (c >= 32 && c <= 126) {
@@ -550,12 +731,23 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void processSlcanLine(String rawLine) {
-        CanFrame frame = parseSlcanFrame(rawLine.trim());
-        if (frame == null) {
+    private void processSlcanLine(String rawLine, int generation) {
+        if (!uiActive || generation != connectionGeneration) {
             return;
         }
-        mainHandler.post(() -> handleCanFrame(frame));
+        CanFrame frame = parseSlcanFrame(rawLine.trim());
+        if (frame == null || !isRelevantCanId(frame.id)) {
+            return;
+        }
+        mainHandler.post(() -> {
+            if (uiActive && generation == connectionGeneration) {
+                handleCanFrame(frame);
+            }
+        });
+    }
+
+    private boolean isRelevantCanId(int canId) {
+        return canId == 0x124 || canId == 0x13F || canId == PARKING_BRAKE_ID;
     }
 
     private CanFrame parseSlcanFrame(String line) {
@@ -625,7 +817,20 @@ public class MainActivity extends Activity {
                 updatedAtMs = now;
             }
         }
-        renderVehicleState();
+        scheduleVehicleRender();
+    }
+
+    private void scheduleVehicleRender() {
+        if (renderScheduled || !uiActive) {
+            return;
+        }
+        renderScheduled = true;
+        mainHandler.postDelayed(() -> {
+            renderScheduled = false;
+            if (uiActive) {
+                renderVehicleState();
+            }
+        }, 50);
     }
 
     private RpmDecoded decodeRpm(int canId, int[] data) {
@@ -686,7 +891,6 @@ public class MainActivity extends Activity {
             }
             framesText.setText("Frames:\n" + TextUtils.join("\n", lines));
         }
-        applyTheme();
     }
 
     private void resetVehicleState() {
@@ -702,8 +906,10 @@ public class MainActivity extends Activity {
 
     private synchronized void disconnectSerial(boolean sendClose) {
         reading = false;
+        connectionGeneration++;
         UsbSerialPort port = serialPort;
         UsbDeviceConnection connection = usbConnection;
+        readerThread = null;
         serialPort = null;
         usbConnection = null;
         if (port != null) {
@@ -758,6 +964,9 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(bg);
         setWindowBars(bg, !dark);
         themeButton.setText(dark ? "Light" : "Dark");
+        themeButton.setTextColor(text);
+        themeButton.setBackground(cardDrawable(card, border, dp(12)));
+        themeButton.setAlpha(0.92f);
         gaugeView.setTheme(dark, text, muted, card, border, red);
         paintTree(root, text, muted, card, border, red);
         warningText.setTextColor(red);

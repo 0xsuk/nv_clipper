@@ -14,8 +14,11 @@ Implemented:
 - Decode RPM from CAN IDs `0x124` and `0x13F`
 - Prefer `0x124`, with `0x13F` fallback if primary data is stale
 - Decode parking brake from CAN ID `0x3D0`, byte 1: `0x40` is ON, `0x00` is OFF
-- Show a portrait dashboard with the same visual tone as the existing Python/Web UI
-- Keep screen awake and lock orientation to portrait
+- Show a compact portrait dashboard on the Pixel 9a
+- Switch to a two-column landscape dashboard on a wide/external display
+- Keep screen awake
+
+- Open by itself on an external monitor and limit that monitor to chosen apps (see "External Monitor")
 
 Still placeholder:
 
@@ -81,6 +84,21 @@ Parking brake uses the same rule as `src/vehicle_ui.py`:
 0x3D0 data[1] == 0x40 -> ON
 0x3D0 data[1] == 0x00 -> OFF
 ```
+
+## External Monitor
+
+`MonitorGuardService` is an accessibility service. It needs Android 13 or later, and only affects the external monitor, never the phone screen.
+
+- Opens NV Clipper on the monitor when it is connected
+- Covers the system taskbar with its own bar: Back, NV Clipper and the allowed apps. The all-apps button is hidden
+- Brings NV Clipper back when any other app or the home screen opens on the monitor
+- Uses only the package name of opened windows. It does not request window content
+
+Allowed by default: Google Maps and YouTube Music. Change them on the phone with `Monitor apps`.
+
+Turn it on once in Settings > Accessibility > `NV Clipper モニター`. It stays on after a reboot, but not after a force stop or uninstall.
+
+If the monitor stays black depending on the plug order, see [../doc/monitor-edid-fix](../doc/monitor-edid-fix/README.md).
 
 ## Troubleshooting
 

@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">NV Clipper CAN</string>
+    <string name="monitor_guard_label">NV Clipper モニター</string>
+    <string name="monitor_guard_description">外部モニターがつながると NV Clipper を開き、許可したアプリだけをモニターで使えるようにします。開いたアプリの名前だけを使い、画面の内容は読みません。</string>
+    <string name="monitor_settings_title">モニターで使えるアプリ</string>
+    <string name="monitor_open_accessibility">ユーザー補助の設定を開く</string>
 </resources>
