@@ -51,7 +51,8 @@ final class MusicAssistant {
     private static final int MAX_LOOKUPS = 3;
     private static final int MAX_OFFERED = 100;
     private static final int DAILY_LIMIT = 100;                 // spoken requests, a guard against runaway cost
-    private static final int KEPT_TURNS = 10;
+    private static final int DEFAULT_TURNS = 10;
+    private static final int MAX_TURNS = 100;
 
     private static final String INSTRUCTIONS =
             "運転中の人の音楽係。発言は音声認識の結果で、聞き間違いを含むので、曲名、歌手名、プレイリスト名は推測して直す。\n"
@@ -64,6 +65,9 @@ final class MusicAssistant {
             + "pause: 止める。resume: 再開する。none: それ以外。\n"
             + "volume_change: 音量を今から count % 上げる。下げるなら負の数。量を言われなければ10。"
             + "volume_set: 音量を全体の count % にする。最大なら100、消音なら0。\n"
+            + "memory_set: 覚えておく会話を count 往復にする。最大" + MAX_TURNS + "。"
+            + "今日だけなら target は today、そうでなければ always。\n"
+            + "memory_get: 何往復覚えるのか聞かれたとき。数はアプリが答えるので say は空文字。\n"
             + "いいねした曲、プレイリストの何番目や最後の曲、追加した時期、中の曲を指定する頼みは find_songs を使う。"
             + "「いいね」やプレイリストと言われていない曲や歌手の頼みは song にして、find_songs は使わない。"
             + "条件だけで決まるなら mode は play。曲名を見ないと選べない頼み(雰囲気など)だけ show。\n"
@@ -261,7 +265,15 @@ final class MusicAssistant {
                     input.put(item);
                     if ("function_call".equals(item.optString("type"))) {
                         JSONObject wanted = new JSONObject(item.getString("arguments"));
-                        if (wanted.getString("source").equals(YouTubeLibrary.LIKED) && !meansLikes(heard)) {
+                        String source = wanted.getString("source");
+                        if (!source.equals(YouTubeLibrary.LIKED) && !playlists.containsKey(source)) {
+                            looked = true;      // seen for requests that are not about songs at all
+                            input.put(new JSONObject().put("type", "function_call_output")
+                                    .put("call_id", item.getString("call_id"))
+                                    .put("output", "その名前のプレイリストはない。find_songs を使わず、合う kind で答える"));
+                            continue;
+                        }
+                        if (source.equals(YouTubeLibrary.LIKED) && !meansLikes(heard)) {
                             looked = true;      // the model sometimes looks here for any song
                             input.put(new JSONObject().put("type", "function_call_output")
                                     .put("call_id", item.getString("call_id"))
@@ -270,7 +282,7 @@ final class MusicAssistant {
                         }
                         if (wanted.getString("mode").equals("play")) {
                             Reply reply = playFound(context, playlists, wanted);
-                            remember(heard, new JSONObject().put("say", reply.say).put("kind", reply.kind)
+                            remember(context, heard, new JSONObject().put("say", reply.say).put("kind", reply.kind)
                                     .put("target", wanted.getString("source")).put("numbers", new JSONArray())
                                     .put("count", 1).toString(), reply);
                             return reply;
@@ -286,7 +298,17 @@ final class MusicAssistant {
                 }
                 String json = outputText(response);
                 Reply reply = readReply(new JSONObject(json), offered);
-                remember(heard, json, reply);
+                if (reply.kind.equals("memory_set")) {
+                    setKeptTurns(context, reply.count, reply.target.equals("today"));
+                }
+                if (reply.kind.equals("memory_get")) {
+                    String say = (todayTurnsSet(context) ? "今日だけ" : "") + keptTurns(context) + "往復まで覚えます。今は"
+                            + turns.size() + "往復覚えています";
+                    reply = new Reply(say, "memory_get", "", reply.songs, 1);
+                    Log.i("NvVoice", say);
+                    json = new JSONObject(json).put("say", say).toString();
+                }
+                remember(context, heard, json, reply);
                 return reply;
             }
         } catch (JSONException exc) {
@@ -299,7 +321,7 @@ final class MusicAssistant {
         JSONObject number = new JSONObject().put("type", "integer");
         JSONArray kinds = new JSONArray(Arrays.asList(
                 "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume",
-                "volume_change", "volume_set", "none"));
+                "volume_change", "volume_set", "memory_set", "memory_get", "none"));
         return object(new JSONObject()
                 .put("say", text)
                 .put("kind", new JSONObject().put("type", "string").put("enum", kinds))
@@ -311,7 +333,7 @@ final class MusicAssistant {
     private static JSONObject songsTool() throws JSONException {
         JSONObject day = new JSONObject().put("type", "string").put("description", "YYYY-MM-DD。指定しないなら空文字");
         return new JSONObject().put("type", "function").put("name", "find_songs").put("strict", true)
-                .put("description", "プレイリストか、いいねした曲から条件に合う曲を探す")
+                .put("description", "プレイリストか、いいねした曲から条件に合う曲を探す。曲探し以外の頼みでは使わない")
                 .put("parameters", object(new JSONObject()
                         .put("mode", new JSONObject().put("type", "string")
                                 .put("enum", new JSONArray(Arrays.asList("play", "show")))
@@ -408,7 +430,7 @@ final class MusicAssistant {
         }
         String kind = body.getString("kind");
         int count = kind.startsWith("volume_") ? Math.max(-100, Math.min(100, body.getInt("count")))
-                : Math.max(1, Math.min(20, body.getInt("count")));
+                : Math.max(1, Math.min(kind.equals("memory_set") ? MAX_TURNS : 20, body.getInt("count")));
         return new Reply(body.getString("say").trim(), kind, body.getString("target").trim(), picked, count);
     }
 
@@ -421,11 +443,33 @@ final class MusicAssistant {
         return LIKES.matcher(text).find();
     }
 
-    private static void remember(String heard, String json, Reply reply) throws JSONException {
+    private static void setKeptTurns(Context context, int count, boolean todayOnly) {
+        SharedPreferences.Editor edit = prefs(context).edit();
+        if (todayOnly) {
+            edit.putInt("turns_today", count).putString("turns_day", LocalDate.now().toString());
+        } else {
+            edit.putInt("turns", count).remove("turns_today").remove("turns_day");
+        }
+        edit.apply();
+    }
+
+    private static int keptTurns(Context context) {
+        SharedPreferences prefs = prefs(context);
+        int always = prefs.getInt("turns", DEFAULT_TURNS);
+        return todayTurnsSet(context) ? prefs.getInt("turns_today", always) : always;
+    }
+
+    private static boolean todayTurnsSet(Context context) {
+        return LocalDate.now().toString().equals(prefs(context).getString("turns_day", ""));
+    }
+
+    private static void remember(Context context, String heard, String json, Reply reply) throws JSONException {
         turns.add(new String[]{heard, remembered(json, reply)});
-        if (turns.size() > KEPT_TURNS) {
+        int kept = keptTurns(context);
+        while (turns.size() > kept) {
             turns.remove(0);
         }
+        Log.i("NvVoice", "remembering " + turns.size() + " of " + kept);
     }
 
     /** The numbers mean nothing in later requests, so the first titles are kept instead. */
