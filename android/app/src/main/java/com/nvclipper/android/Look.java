@@ -15,6 +15,9 @@ final class Look {
     static final int TEXT = Color.parseColor("#E9ECEA");
     static final int MUTED = Color.parseColor("#9AA19D");
     static final int MUTED_BRIGHT = Color.parseColor("#DDE3E0");
+    /** Text and lines on the light background */
+    static final int INK = Color.parseColor("#0B0D0C");
+    static final int INK_MUTED = Color.parseColor("#343A37");
     static final int LINE = Color.parseColor("#2B302D");
     static final int RED = Color.parseColor("#FF2A1F");
     static final int DEEP_RED = Color.parseColor("#D3201A");

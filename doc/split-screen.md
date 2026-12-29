@@ -9,3 +9,4 @@
 adb shell pm grant com.nvclipper.android android.permission.DUMP
 adb shell pm grant com.nvclipper.android android.permission.PACKAGE_USAGE_STATS
 ```
+- 窓を触る前に、目当ての窓が一番前に来るまで待つ。別の窓が前にあると、そちらを動かしてしまう

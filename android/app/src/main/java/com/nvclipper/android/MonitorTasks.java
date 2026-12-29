@@ -8,7 +8,7 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -43,8 +43,9 @@ final class MonitorTasks {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** The front window comes first. */
     static Map<String, Entry> list(Context context, int displayId) {
-        Map<String, Entry> found = new HashMap<>();
+        Map<String, Entry> found = new LinkedHashMap<>();
         if (!isPermitted(context)) {
             return found;
         }

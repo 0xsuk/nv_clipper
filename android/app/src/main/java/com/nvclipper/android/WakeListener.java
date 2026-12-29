@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
@@ -142,8 +143,10 @@ final class WakeListener {
             AudioRecord record = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bytes);
             try {
+                record.setPreferredDevice(Mic.device(app));
                 record.startRecording();
-                Log.i(TAG, "listening");
+                AudioDeviceInfo used = record.getRoutedDevice();
+                Log.i(TAG, "listening, microphone type " + (used == null ? "unknown" : used.getType()));
                 short[] samples = new short[STEP];
                 long busy = 0;
                 int steps = 0;

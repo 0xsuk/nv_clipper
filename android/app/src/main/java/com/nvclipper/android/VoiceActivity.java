@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -21,10 +20,7 @@ import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.util.Log;
 import android.view.Display;
-import android.view.Gravity;
 import android.view.KeyEvent;
-import android.widget.FrameLayout;
-import android.widget.TextView;
 
 
 import java.io.File;
@@ -36,6 +32,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +41,9 @@ import java.util.concurrent.Executors;
 /** One push-to-talk exchange: record, ask OpenAI, speak the reply, start the song. Tap to send early or to cancel. */
 public class VoiceActivity extends Activity {
     private static final int AFTER_GUIDANCE_MS = 1500;
+    private static final int LINGER_MS = 5000;
+    /** Answers that are not followed by another screen */
+    private static final Set<String> STAYS = Set.of("none", "web", "shop", "nav_info", "memory_get", "memory_set");
     private static final String TAG = "NvVoice";
     private static final String VOICE = "ja-jp-x-jab-local";
     private static final float SPEECH_RATE = 1.25f;
@@ -75,7 +76,7 @@ public class VoiceActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private TextView label;
+    private VoiceView view;
     private MediaRecorder recorder;
     private File clip;
     private long startedMs;
@@ -89,6 +90,7 @@ public class VoiceActivity extends Activity {
     private AudioFocusRequest focus;
     private boolean spoken;
     private boolean searched;
+    private boolean lingering;
     private String playQuery;
     private volatile Guidance.Order order;
     private MusicAssistant.Reply command;
@@ -135,18 +137,9 @@ public class VoiceActivity extends Activity {
         WakeListener.pause();
         EngineSound.setQuiet(this, true);
         AppVolume.setMuted(true);
-        label = new TextView(this);
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(28);
-        label.setGravity(Gravity.CENTER);
-        int pad = Math.round(32 * getResources().getDisplayMetrics().density);
-        label.setPadding(pad, pad, pad, pad);
-        FrameLayout shade = new FrameLayout(this);
-        shade.setBackgroundColor(Color.parseColor("#CC0F1115"));
-        shade.addView(label, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-        shade.setOnClickListener(v -> tapped());
-        setContentView(shade);
+        view = new VoiceView(this);
+        view.setOnClickListener(v -> tapped());
+        setContentView(view);
 
         PlaylistSync.refreshQuietly(this);
 
@@ -240,6 +233,7 @@ public class VoiceActivity extends Activity {
             recorder.setAudioSamplingRate(16000);
             recorder.setAudioEncodingBitRate(32000);
             recorder.setOutputFile(clip.getPath());
+            recorder.setPreferredDevice(Mic.device(this));
             recorder.prepare();
             recorder.start();
         } catch (IOException | RuntimeException exc) {
@@ -249,7 +243,8 @@ public class VoiceActivity extends Activity {
             sayAndClose("マイクを使えませんでした");
             return;
         }
-        label.setText("聞いています");
+        view.setState(VoiceView.State.LISTENING);
+        MonitorGuardService.showListening(true);
         Chime.listening(this);
         startedMs = SystemClock.elapsedRealtime();
         quietest = Integer.MAX_VALUE;
@@ -266,6 +261,7 @@ public class VoiceActivity extends Activity {
         int level = recorder.getMaxAmplitude();
         long now = SystemClock.elapsedRealtime();
         quietest = Math.min(quietest, Math.max(level, 1));
+        view.setLoudness(level, quietest);
         boolean ownTone = now - startedMs < TONE_MS;
         if (!ownTone && level > Math.max(MIN_VOICE_LEVEL, quietest * 3)) {
             voicedPolls++;
@@ -293,6 +289,7 @@ public class VoiceActivity extends Activity {
     }
 
     private boolean stopRecording() {
+        MonitorGuardService.showListening(false);
         if (recorder == null) {
             return false;
         }
@@ -320,7 +317,7 @@ public class VoiceActivity extends Activity {
             finish();
             return;
         }
-        label.setText("…");
+        view.setState(VoiceView.State.THINKING);
         worker.execute(() -> {
             try {
                 answer(MusicAssistant.transcribe(this, clip));
@@ -339,7 +336,10 @@ public class VoiceActivity extends Activity {
             handler.post(() -> sayAndClose("聞き取れませんでした"));
             return;
         }
-        handler.post(() -> label.setText(heard));
+        handler.post(() -> {
+            view.setState(VoiceView.State.THINKING);
+            view.showHeard(heard);
+        });
         MusicAssistant.Reply reply = MusicAssistant.ask(this, heard);
         Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count + " stops " + reply.stops.size() + " avoid " + reply.avoid);
         if (reply.kind.equals("layout")) {
@@ -352,6 +352,15 @@ public class VoiceActivity extends Activity {
         }
         if (reply.kind.startsWith("nav_") || reply.kind.equals("map_show")) {
             String refusal = prepareMaps(reply);
+            if (refusal != null) {
+                handler.post(() -> sayAndClose(refusal));
+                return;
+            }
+        }
+        if (reply.kind.equals("output")) {
+            CompletableFuture<String> moved = new CompletableFuture<>();
+            handler.post(() -> moved.complete(Output.choose(this, reply.target)));      // before the reply is heard
+            String refusal = moved.join();
             if (refusal != null) {
                 handler.post(() -> sayAndClose(refusal));
                 return;
@@ -513,7 +522,8 @@ public class VoiceActivity extends Activity {
     }
 
     private void say(String text) {
-        label.setText(text);
+        view.setState(VoiceView.State.TALKING);
+        view.showAnswer(text);
         spoken = false;
         if (!speechReady) {
             waitingToSpeak = text;
@@ -556,8 +566,32 @@ public class VoiceActivity extends Activity {
                 return;
             }
             control(command);
+            if (STAYS.contains(command.kind)) {
+                linger();
+                return;
+            }
         }
         finish();
+    }
+
+    /** Question and answer stay readable for a moment, while the other apps are already heard again. */
+    private void linger() {
+        lingering = true;
+        view.setState(VoiceView.State.DONE);
+        AppVolume.setMuted(false);
+        EngineSound.setQuiet(this, false);
+        audio.abandonAudioFocusRequest(focus);
+        handler.postDelayed(this::finish, LINGER_MS);
+    }
+
+    /** The talk button was pressed again before this screen had closed. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (lingering) {
+            setIntent(intent);
+            recreate();
+        }
     }
 
     /** Skips wait until our audio focus is gone; before that the player is still paused by us. */
@@ -575,6 +609,9 @@ public class VoiceActivity extends Activity {
                 break;
             case "map_show":
                 openMaps(Guidance.show(reply.target));
+                break;
+            case "theme":
+                MainActivity.setDark(this, !reply.target.contains("ライト"));
                 break;
             case "drives":
                 startActivity(new Intent(this, DriveLogActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

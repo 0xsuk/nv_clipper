@@ -8,21 +8,36 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.util.List;
 import java.util.function.IntConsumer;
 
 /** One slider for everything and one for each app. Used inside NV Clipper and over the other apps. */
 final class VolumePanel extends LinearLayout {
+    private static final int REFRESH_MS = 700;
+
+    private final LinearLayout outputs;
+    private final Runnable refresh = this::refresh;
+    private AudioManager audio;
+    private SeekBar all;
+
     VolumePanel(Context context) {
         super(context);
+        outputs = new LinearLayout(context);
         setOrientation(VERTICAL);
         setBackgroundColor(0xF2060807);
         setPadding(dp(28), dp(18), dp(20), dp(18));
         setClickable(true);
 
+        outputs.setGravity(Gravity.CENTER_VERTICAL);
+        addView(outputs, new LayoutParams(LayoutParams.MATCH_PARENT, dp(54)));
+        showOutputs();
+
         AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        this.audio = audio;
         int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         addRow(context.getString(R.string.volume_all), max, audio.getStreamVolume(AudioManager.STREAM_MUSIC),
                 value -> audio.setStreamVolume(AudioManager.STREAM_MUSIC, value, 0));
+        all = (SeekBar) ((LinearLayout) getChildAt(getChildCount() - 1)).getChildAt(1);
         if (AppVolume.isPermitted(context)) {
             for (String name : MonitorApps.allowed(context)) {
                 try {
@@ -39,6 +54,53 @@ final class VolumePanel extends LinearLayout {
             addView(Look.text(context, context.getString(R.string.volume_not_permitted), 16, Look.MUTED,
                     Look.medium(context)));
         }
+    }
+
+    /** Where the sound comes out; the one in use is red. The list can change while the panel is open. */
+    private void showOutputs() {
+        List<String> connected = Output.connected(getContext());
+        outputs.removeAllViews();
+        if (!connected.isEmpty()) {
+            TextView name = Look.text(getContext(), getContext().getString(R.string.output), 20, Look.TEXT, Look.medium(getContext()));
+            outputs.addView(name, new LayoutParams(dp(130), LayoutParams.WRAP_CONTENT));
+        }
+        for (String place : Output.ALL) {
+            if (!connected.contains(place)) {
+                continue;
+            }
+            boolean used = place.equals(connected.get(0));
+            TextView choice = Look.text(getContext(), place, 20, used ? Look.RED : Look.MUTED_BRIGHT, Look.medium(getContext()));
+            choice.setGravity(Gravity.CENTER);
+            choice.setSingleLine();
+            choice.setSelected(used);
+            choice.setOnClickListener(v -> {
+                String trouble = Output.choose(getContext(), place);
+                if (trouble != null) {
+                    choice.setText(trouble);
+                }
+                removeCallbacks(refresh);
+                postDelayed(refresh, REFRESH_MS);
+            });
+            outputs.addView(choice, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
+        }
+    }
+
+    /** Android keeps a volume for each output. */
+    private void refresh() {
+        showOutputs();
+        all.setProgress(audio.getStreamVolume(AudioManager.STREAM_MUSIC));
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        postDelayed(refresh, REFRESH_MS);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(refresh);
+        super.onDetachedFromWindow();
     }
 
     private void addApp(String label, String key) {

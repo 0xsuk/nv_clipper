@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -155,6 +156,23 @@ public class MainActivity extends Activity {
 
     private static boolean askedForPlace;
 
+    private final SharedPreferences.OnSharedPreferenceChangeListener themeListener = (prefs, key) -> {
+        dark = prefs.getBoolean("dark", true);
+        if (engineList != null && engineList.getParent() != null) {
+            engineList.close();
+        }
+        applyTheme();
+    };
+
+    private static SharedPreferences looks(Context context) {
+        return context.getSharedPreferences("MainActivity", MODE_PRIVATE);
+    }
+
+    /** Also by voice, while this screen may be behind another app. */
+    static void setDark(Context context, boolean dark) {
+        looks(context).edit().putBoolean("dark", dark).apply();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -165,7 +183,8 @@ public class MainActivity extends Activity {
             carriedDevice = null;
         }
         configureWindow();
-        dark = getPreferences(MODE_PRIVATE).getBoolean("dark", true);
+        dark = looks(this).getBoolean("dark", true);
+        looks(this).registerOnSharedPreferenceChangeListener(themeListener);
         EngineSound.restore(this);
         AppVolume.start(this);
         buildUi();
@@ -253,6 +272,7 @@ public class MainActivity extends Activity {
             carriedDevice = reconnectDeviceName;
         }
         mainHandler.removeCallbacksAndMessages(null);
+        looks(this).unregisterOnSharedPreferenceChangeListener(themeListener);
         unregisterReceiver(usbReceiver);
         disconnectSerial(true);
         super.onDestroy();
@@ -346,6 +366,11 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void toggleTheme() {
+                setDark(MainActivity.this, !dark);
+            }
+
+            @Override
             public void toggleEngine() {
                 chooseEngine(EngineSound.isOn() ? null : EngineSound.shown(MainActivity.this));
             }
@@ -400,7 +425,9 @@ public class MainActivity extends Activity {
             WindowInsetsController controller = getWindow().getInsetsController();
             if (controller != null) {
                 int look = WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND;
-                controller.setSystemBarsAppearance(look, look | WindowInsetsController.APPEARANCE_LIGHT_CAPTION_BARS);
+                int darkIcons = WindowInsetsController.APPEARANCE_LIGHT_CAPTION_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+                controller.setSystemBarsAppearance(dark ? look : look | darkIcons, look | darkIcons);
             }
         }
     }
@@ -421,11 +448,6 @@ public class MainActivity extends Activity {
             @Override
             public void onEngineChosen(EngineSound.Kind kind) {
                 chooseEngine(kind);
-            }
-
-            @Override
-            public void openSettings() {
-                showSettings();
             }
 
             @Override
@@ -552,16 +574,16 @@ public class MainActivity extends Activity {
 
         themeButton = button("");
         themeButton.setOnClickListener(v -> {
-            dark = !dark;
-            getPreferences(MODE_PRIVATE).edit().putBoolean("dark", dark).apply();
-            applyTheme();
+            setDark(this, !dark);
         });
-        Button apps = button(getString(R.string.monitor_apps));
-        apps.setOnClickListener(v -> startActivity(new Intent(this, MonitorSettingsActivity.class)));
-        page.addView(row(themeButton, apps), spaced());
         Button drives = button(getString(R.string.drives));
         drives.setOnClickListener(v -> startActivity(new Intent(this, DriveLogActivity.class)));
-        page.addView(drives, spaced());
+        page.addView(row(themeButton, drives), spaced());
+        if (getWindowManager().getDefaultDisplay().getDisplayId() == Display.DEFAULT_DISPLAY) {
+            Button apps = button(getString(R.string.monitor_apps));      // needs typing: only on the phone
+            apps.setOnClickListener(v -> startActivity(new Intent(this, MonitorSettingsActivity.class)));
+            page.addView(row(apps), spaced());
+        }
 
         stretchButton = button("");
         stretchButton.setOnClickListener(v -> {
@@ -1062,6 +1084,7 @@ public class MainActivity extends Activity {
 
     private void applyTheme() {
         dash.setDark(dark);
+        blendTitle();
         themeButton.setText(dark ? R.string.mode_dark : R.string.mode_light);
         paintTree(settings);
         showEngine();

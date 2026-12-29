@@ -10,3 +10,13 @@ adb shell pm grant com.nvclipper.android android.permission.DUMP
 
 - ナビを呼んでから返事を読み終わるまで、ほかのアプリの音を全部消す
 - マップの案内の声で効くかは未確認
+
+イヤホン端子や USB の音声アダプタにスピーカーをつなぐと、全体の音量が 30% より大きければ 30% まで一度だけ下げる（`SpeakerGuard.java`）。そのあと上げるのは自由。Bluetooth は対象外
+
+# 音の出口
+
+USB の音声アダプタは、何も刺さっていなくても Android が音の出口とマイクにしてしまう。刺さっているかは判別できないので、つないでも音はスマホ（Bluetooth があればそちら）に戻し、「スピーカーから出して」と言われたときだけ使う。音量の画面の「音の出口」でも選べる（`Output.java`、Android 15 以降）。マイクは常にスマホ本体（`Mic.java`）。最初に一度だけ PC から許可が必要
+
+```
+adb shell appops set --uid com.nvclipper.android MEDIA_ROUTING_CONTROL allow
+```

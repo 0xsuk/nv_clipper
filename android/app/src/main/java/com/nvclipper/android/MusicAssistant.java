@@ -77,6 +77,8 @@ final class MusicAssistant {
             + "map_show: 案内はせず、場所や近くの店をマップに出す。target は検索する言葉。\n"
             + "shop: 今の道のこの先か近くで、次のガソリンスタンドやコンビニを探す。target は ガソリンスタンド、コンビニ、両方なら ガソリンスタンドかコンビニ。say は空文字。\n"
             + "web: 今いる場所、天気、ニュース、店や観光など、調べないと分からない質問。target は会話を補った、それだけで分かる質問文。say は空文字。\n"
+            + "output: 音をどこから出すか。target は スマホ、スピーカー、モニター、ブルートゥース のどれか1つだけ。USB やイヤホン端子につないだものはスピーカー。\n"
+            + "theme: クリッパーの画面の明るさ。target は ライト か ダーク。\n"
             + "drives: 走った道と流れた曲の記録を開く。\n"
             + "memory_set: 覚えておく会話を count 往復にする。最大" + MAX_TURNS + "。"
             + "今日だけなら target は today、そうでなければ always。\n"
@@ -386,7 +388,7 @@ final class MusicAssistant {
         JSONArray kinds = new JSONArray(Arrays.asList(
                 "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume",
                 "volume_change", "volume_set", "layout", "nav_start", "nav_stop", "nav_end", "nav_info",
-                "map_show", "shop", "web", "drives", "memory_set", "memory_get", "none"));
+                "map_show", "shop", "web", "drives", "theme", "output", "memory_set", "memory_get", "none"));
         return object(new JSONObject()
                 .put("say", text)
                 .put("kind", new JSONObject().put("type", "string").put("enum", kinds))

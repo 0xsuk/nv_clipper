@@ -55,4 +55,7 @@
     <string name="drive_delete_ask">%1$s の記録を消しますか？</string>
     <string name="nav_listener_label">NV Clipper（マップの案内と曲名）</string>
     <string name="open_notices">マップの案内と曲名を読む許可を開く</string>
+    <string name="output">音の出口</string>
+    <string name="to_light">ライトモードにする</string>
+    <string name="to_dark">ダークモードにする</string>
 </resources>

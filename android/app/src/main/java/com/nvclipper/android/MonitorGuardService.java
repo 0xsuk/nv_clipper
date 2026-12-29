@@ -67,6 +67,7 @@ public class MonitorGuardService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private DisplayManager displayManager;
     private int monitorId = Display.INVALID_DISPLAY;
+    private SpeakerGuard speaker;
     private int attemptsLeft;
     private boolean clipperShown;      // or whatever else belongs on the left
     private static MonitorGuardService running;
@@ -76,6 +77,7 @@ public class MonitorGuardService extends AccessibilityService {
     private WindowManager barWindowManager;
     private LinearLayout bar;
     private VolumePanel volume;
+    private ImageView talk;
     private final Map<String, View> items = new LinkedHashMap<>();
     private String front = "";
 
@@ -126,6 +128,7 @@ public class MonitorGuardService extends AccessibilityService {
         registerReceiver(unlockReceiver, new IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_NOT_EXPORTED);
         MonitorApps.listen(this, allowedListener);
         AppVolume.start(this);
+        speaker = new SpeakerGuard(this, handler);
         running = this;
         mover = new WindowMover(this, name -> launch(name, monitorId));
         refreshMonitor();
@@ -141,6 +144,7 @@ public class MonitorGuardService extends AccessibilityService {
             MonitorApps.unlisten(this, allowedListener);
             WakeListener.stop(this);
             mover.close();
+            speaker.close();
         }
         removeBar();
         super.onDestroy();
@@ -509,6 +513,13 @@ public class MonitorGuardService extends AccessibilityService {
         }
     }
 
+    /** The talk button is lit while the microphone records a request. On the main thread. */
+    static void showListening(boolean on) {
+        if (running != null && running.talk != null) {
+            running.talk.setBackgroundColor(on ? Look.DEEP_RED : 0);
+        }
+    }
+
     /** Everything beside the icons is one talk button, easy to hit without looking. */
     private void addVoice(Context context) {
         ImageView view = new ImageView(context);
@@ -517,6 +528,7 @@ public class MonitorGuardService extends AccessibilityService {
         view.setScaleType(ImageView.ScaleType.CENTER);
         view.setContentDescription(getString(R.string.talk));
         HoldToTalk.attach(view, this::openVoice);
+        talk = view;
         View edge = new View(context);
         edge.setBackgroundColor(Look.LINE);
         bar.addView(edge, new LinearLayout.LayoutParams(dp(context, 1), LinearLayout.LayoutParams.MATCH_PARENT));

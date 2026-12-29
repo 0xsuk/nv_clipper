@@ -8,6 +8,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import java.util.function.Consumer;
@@ -25,6 +26,8 @@ final class Dash extends ViewGroup {
 
         void toggleEngine();
 
+        void toggleTheme();
+
         /** True when the needle belongs to the car and can't be turned by hand. */
         boolean hasLiveRpm();
 
@@ -40,6 +43,8 @@ final class Dash extends ViewGroup {
     private final TextView name;
     private final TextView detail;
     private final TextView position;
+    private final ImageView theme;
+    private final ImageView settings;
     private final CarPark park;
     private final Rect insets = new Rect();
     private boolean turning;
@@ -82,6 +87,18 @@ final class Dash extends ViewGroup {
         link = add("", Look.MUTED, Look.medium(context));
         link.setGravity(Gravity.CENTER_VERTICAL);
         link.setOnClickListener(v -> host.openSettings());
+        theme = icon(v -> host.toggleTheme());
+        settings = icon(v -> host.openSettings());
+        settings.setImageResource(R.drawable.ic_settings);
+        settings.setContentDescription(context.getString(R.string.settings));
+    }
+
+    private ImageView icon(OnClickListener tap) {
+        ImageView view = new ImageView(getContext());
+        view.setScaleType(ImageView.ScaleType.CENTER);
+        view.setOnClickListener(tap);
+        addView(view);
+        return view;
     }
 
     private TextView add(String value, int color, Typeface face) {
@@ -108,7 +125,15 @@ final class Dash extends ViewGroup {
 
     void setDark(boolean dark) {
         park.setDark(dark);
-        int quiet = dark ? Look.MUTED : Look.MUTED_BRIGHT;
+        gauge.setDark(dark);
+        int ink = dark ? Look.TEXT : Look.INK;
+        clock.setTextColor(ink);
+        name.setTextColor(ink);
+        theme.setColorFilter(ink);
+        settings.setColorFilter(ink);
+        theme.setImageResource(dark ? R.drawable.ic_sun : R.drawable.ic_moon);
+        theme.setContentDescription(getContext().getString(dark ? R.string.to_light : R.string.to_dark));
+        int quiet = dark ? Look.MUTED : Look.INK_MUTED;
         date.setTextColor(quiet);
         detail.setTextColor(quiet);
         position.setTextColor(quiet);
@@ -134,6 +159,8 @@ final class Dash extends ViewGroup {
         exactly(park, width, height);
         int w = width - insets.left - insets.right;
         int h = height - insets.top - insets.bottom;
+        exactly(theme, dp(56), dp(56));
+        exactly(settings, dp(56), dp(56));
         boolean wide = w > h;
         small = w < h * 1.5f && h < w * 1.6f;
         for (TextView view : new TextView[]{date, name, detail, position}) {
@@ -201,12 +228,17 @@ final class Dash extends ViewGroup {
             at(car, Math.min(right - car.getMeasuredWidth() - edge / 3, gaugeLeft + Math.round(side * 0.57f)),
                     gaugeTop + Math.round(side * 0.71f));
             at(clock, left + edge / 2, top + edge / 3);
+            at(theme, right - theme.getMeasuredWidth(), top);
+            at(settings, theme.getLeft() - settings.getMeasuredWidth(), theme.getTop());
             at(link, left + edge / 2, bottom - link.getMeasuredHeight());
             return;
         }
         if (w > h) {
             at(gauge, left + edge / 2, top + (h - gauge.getMeasuredHeight()) / 2 + edge / 2);
             at(clock, right - edge - clock.getMeasuredWidth(), top + edge / 2);
+            at(theme, clock.getLeft() - theme.getMeasuredWidth() - edge / 2,
+                    clock.getTop() + (clock.getMeasuredHeight() - theme.getMeasuredHeight()) / 2);
+            at(settings, theme.getLeft() - settings.getMeasuredWidth(), theme.getTop());
             at(date, right - edge - date.getMeasuredWidth(), clock.getBottom() + edge / 6);
             at(name, right - edge - name.getMeasuredWidth(), date.getBottom() + edge);
             at(detail, right - edge - detail.getMeasuredWidth(), name.getBottom() + edge / 5);
@@ -215,6 +247,8 @@ final class Dash extends ViewGroup {
             at(car, right - edge / 2 - car.getMeasuredWidth(), position.getTop() - edge / 4 - car.getMeasuredHeight());
         } else {
             at(clock, left + edge, top + edge);
+            at(theme, right - edge / 2 - theme.getMeasuredWidth(), top + edge / 2);
+            at(settings, theme.getLeft() - settings.getMeasuredWidth(), theme.getTop());
             at(date, right - edge - date.getMeasuredWidth(), clock.getBottom() - date.getMeasuredHeight());
             at(gauge, left + (w - gauge.getMeasuredWidth()) / 2, clock.getBottom() + edge);
             at(position, left + (w - position.getMeasuredWidth()) / 2,

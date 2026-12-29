@@ -95,7 +95,20 @@ final class WindowMover {
             if (fits && paired && near(now.bottom, area.bottom)) {
                 return;
             }
-            SystemClock.sleep(attempt == 0 ? 450 : 200);      // the window has to be in front to be touched
+            SystemClock.sleep(attempt == 0 ? 450 : 200);
+            // Another window in front would get the touches
+            Map<String, MonitorTasks.Entry> tasks = MonitorTasks.list(service, displayId);
+            long until = SystemClock.uptimeMillis() + FRONT_MS;
+            while (mine == order && !tasks.isEmpty() && !tasks.keySet().iterator().next().equals(name)
+                    && SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(150);
+                tasks = MonitorTasks.list(service, displayId);
+            }
+            if (mine != order || tasks.isEmpty() || !tasks.keySet().iterator().next().equals(name)) {
+                Log.w(TAG, name + " did not come to the front");
+                return;
+            }
+            now = tasks.get(name).bounds;
             for (int side = 0; side < 2; side++) {
                 if (name.equals(pair[side])) {
                     pair[side] = null;

@@ -24,8 +24,6 @@ final class EngineList extends FrameLayout {
         /** null turns the sound off. */
         void onEngineChosen(EngineSound.Kind kind);
 
-        void openSettings();
-
         void onListClosed();
     }
 
@@ -39,7 +37,7 @@ final class EngineList extends FrameLayout {
         super(context);
         this.host = host;
         this.dark = dark;
-        setBackgroundColor(dark ? 0xB0000000 : 0x80000000);
+        setBackgroundColor(dark ? 0xB0000000 : 0x66E9EBE8);
         setClickable(true);
 
         LinearLayout page = new LinearLayout(context);
@@ -49,11 +47,10 @@ final class EngineList extends FrameLayout {
 
         LinearLayout top = new LinearLayout(context);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(Look.text(context, context.getString(R.string.engines), landscape ? 36 : 28, Look.TEXT,
+        top.addView(Look.text(context, context.getString(R.string.engines), landscape ? 36 : 28, (dark ? Look.TEXT : Look.INK),
                 Typeface.create(Look.semiBold(context), Typeface.BOLD)),
                 new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         action(top, R.string.volume, v -> toggleVolume());
-        action(top, R.string.settings, v -> host.openSettings());
         off = action(top, R.string.engine_off, v -> host.onEngineChosen(EngineSound.isOn() ? null : EngineSound.shown(context)));
         action(top, R.string.close_mark, v -> close()).setContentDescription(context.getString(R.string.engine_close));
         page.addView(top, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(64)));
@@ -93,7 +90,7 @@ final class EngineList extends FrameLayout {
             cell.getChildAt(3).setVisibility(chosen ? VISIBLE : INVISIBLE);
         }
         off.setText(selected == null ? R.string.on : R.string.engine_off);      // what a tap does
-        off.setTextColor(selected == null ? Look.RED : Look.MUTED_BRIGHT);
+        off.setTextColor(selected == null ? Look.RED : dark ? Look.MUTED_BRIGHT : Look.INK);
     }
 
     void close() {
@@ -115,7 +112,7 @@ final class EngineList extends FrameLayout {
     }
 
     private TextView action(LinearLayout parent, int name, OnClickListener action) {
-        TextView view = Look.text(getContext(), getContext().getString(name), 20, Look.MUTED_BRIGHT,
+        TextView view = Look.text(getContext(), getContext().getString(name), 20, dark ? Look.MUTED_BRIGHT : Look.INK,
                 Look.medium(getContext()));
         view.setGravity(Gravity.CENTER);
         view.setMinWidth(dp(56));
@@ -134,11 +131,11 @@ final class EngineList extends FrameLayout {
         LayoutParams carParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
         carParams.bottomMargin = dp(70);
         cell.addView(car, carParams);
-        TextView name = Look.text(getContext(), kind.name, 20, Look.TEXT,
+        TextView name = Look.text(getContext(), kind.name, 20, (dark ? Look.TEXT : Look.INK),
                 Typeface.create(Look.semiBold(getContext()), Typeface.BOLD));
         name.setSingleLine();
         cell.addView(name, bottom(34, LayoutParams.WRAP_CONTENT));
-        TextView detail = Look.text(getContext(), kind.detail, 16, dark ? Look.MUTED : Look.MUTED_BRIGHT,
+        TextView detail = Look.text(getContext(), kind.detail, 16, dark ? Look.MUTED : Look.INK_MUTED,
                 Look.medium(getContext()));
         detail.setSingleLine();
         cell.addView(detail, bottom(14, LayoutParams.WRAP_CONTENT));

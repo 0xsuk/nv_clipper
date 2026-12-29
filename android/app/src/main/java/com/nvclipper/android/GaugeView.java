@@ -16,9 +16,15 @@ public class GaugeView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arc = new RectF();
     private float rpm;
+    private boolean dark = true;
 
     public GaugeView(Context context) {
         super(context);
+    }
+
+    void setDark(boolean value) {
+        dark = value;
+        invalidate();
     }
 
     public void setRpm(float value) {
@@ -55,21 +61,23 @@ public class GaugeView extends View {
     protected void onDraw(Canvas canvas) {
         float side = side();
         float center = side / 2;
+        int ink = dark ? Look.TEXT : Look.INK;
+        float weight = dark ? 1 : 1.5f;      // thin dark lines drown in daylight
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.BUTT);
         for (int i = 0; i <= 160; i++) {
             float value = i * 50;
             boolean major = i % 20 == 0;
             boolean middle = i % 10 == 0;
-            paint.setColor(value >= RED_FROM ? Look.DEEP_RED : Look.TEXT);
-            paint.setAlpha(major ? 255 : 150);
-            paint.setStrokeWidth(side * (major ? 0.005f : 0.0023f));
+            paint.setColor(value >= RED_FROM ? Look.DEEP_RED : ink);
+            paint.setAlpha(major ? 255 : dark ? 150 : 215);
+            paint.setStrokeWidth(side * weight * (major ? 0.005f : 0.0023f));
             line(canvas, value, 0.47f, 0.47f - (major ? 0.046f : middle ? 0.026f : 0.013f));
             if (major) {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setTypeface(Look.medium(getContext()));
+                paint.setTypeface(dark ? Look.medium(getContext()) : Look.semiBold(getContext()));
                 paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(side * 0.054f);
+                paint.setTextSize(side * (dark ? 0.054f : 0.06f));
                 double angle = angle(value);
                 canvas.drawText(String.valueOf(i / 20), center + (float) Math.cos(angle) * side * 0.386f,
                         center + (float) Math.sin(angle) * side * 0.386f + side * 0.019f, paint);
@@ -79,21 +87,21 @@ public class GaugeView extends View {
         float radius = side * 0.484f;
         arc.set(center - radius, center - radius, center + radius, center + radius);
         paint.setColor(Look.DEEP_RED);
-        paint.setStrokeWidth(side * 0.005f);
+        paint.setStrokeWidth(side * weight * 0.005f);
         canvas.drawArc(arc, START_DEG + SWEEP_DEG * RED_FROM / MAX_RPM, SWEEP_DEG * (1 - RED_FROM / MAX_RPM), false, paint);
 
-        paint.setColor(Look.RED);
-        paint.setStrokeWidth(side * 0.0075f);
+        paint.setColor(dark ? Look.RED : Look.DEEP_RED);
+        paint.setStrokeWidth(side * weight * 0.0075f);
         line(canvas, rpm, 0.48f, 0.235f);
 
         paint.setStyle(Paint.Style.FILL);
         paint.setTextAlign(Paint.Align.CENTER);
-        paint.setColor(Look.TEXT);
+        paint.setColor(ink);
         paint.setTypeface(Look.semiBold(getContext()));
         paint.setTextSize(side * 0.29f);
         canvas.drawText(String.valueOf(Math.round(rpm / 10) * 10), center, side * 0.625f, paint);
-        paint.setColor(Look.MUTED_BRIGHT);
-        paint.setAlpha(190);
+        paint.setColor(dark ? Look.MUTED_BRIGHT : Look.INK_MUTED);
+        paint.setAlpha(dark ? 190 : 255);
         paint.setTypeface(Look.medium(getContext()));
         paint.setTextSize(side * 0.032f);
         paint.setLetterSpacing(0.25f);
