@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /** Which app stands where: one or two side by side on the monitor, and perhaps one on the phone. */
 final class MonitorLayout {
@@ -43,8 +44,36 @@ final class MonitorLayout {
             }
             (phone ? onPhone : panes).add(name);
         }
+        if (panes.isEmpty() && onPhone.size() == 1) {      // only the phone was named: the monitor keeps the rest
+            panes.addAll(MonitorGuardService.panes());
+            panes.removeAll(onPhone);
+            if (panes.isEmpty()) {
+                panes.add(packageOf(context, onPhone.contains(context.getPackageName()) ? MAPS : CLIPPER));
+            }
+        }
         return panes.size() > 2 || onPhone.size() > 1 || panes.isEmpty() ? null
                 : new MonitorLayout(panes, onPhone, leftPercent);
+    }
+
+    /** For the assistant, in the words it uses itself. */
+    String describe(Context context) {
+        String text = panes.size() == 1 ? nameOf(context, panes.get(0)) + "だけを全画面"
+                : "左に" + nameOf(context, panes.get(0)) + "（幅" + leftPercent + "%）、右に" + nameOf(context, panes.get(1));
+        return onPhone.isEmpty() ? text : text + "。スマホに" + nameOf(context, onPhone.get(0));
+    }
+
+    private static String nameOf(Context context, String packageName) {
+        for (String name : Arrays.asList(CLIPPER, MAPS, MUSIC)) {
+            if (packageName.equals(packageOf(context, name))) {
+                return name;
+            }
+        }
+        for (Map.Entry<String, String> app : MonitorApps.added(context).entrySet()) {
+            if (app.getValue().equals(packageName)) {
+                return app.getKey();
+            }
+        }
+        return "別のアプリ";
     }
 
     private static String packageOf(Context context, String name) {
@@ -78,6 +107,32 @@ final class MonitorLayout {
         List<String> phone = new ArrayList<>(onPhone);
         phone.removeAll(both);
         return new MonitorLayout(both, phone, panes.size() == 2 ? leftPercent : 50);
+    }
+
+    /** What is left when this app ends; null when the monitor would be empty. */
+    MonitorLayout without(String packageName) {
+        List<String> left = new ArrayList<>(panes);
+        List<String> phone = new ArrayList<>(onPhone);
+        left.remove(packageName);
+        phone.remove(packageName);
+        return left.isEmpty() ? null : new MonitorLayout(left, phone, leftPercent);
+    }
+
+    MonitorLayout withPhone(String packageName) {
+        return new MonitorLayout(panes, Collections.singletonList(packageName), leftPercent);
+    }
+
+    boolean has(String packageName) {
+        return panes.contains(packageName) || onPhone.contains(packageName);
+    }
+
+    /** The app in an order such as "マップ" or "マップ@スマホ"; null for one that wasn't added. */
+    static String appIn(Context context, String order) {
+        return packageOf(context, order.replace(ON_PHONE, "").trim());
+    }
+
+    static boolean namesPhone(String order) {
+        return order.contains(ON_PHONE);
     }
 
     /** NV Clipper alone is shown without any bar above it; everything else is a window that can be moved. */

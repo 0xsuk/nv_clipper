@@ -47,7 +47,8 @@ final class MusicAssistant {
     private static final String OPENAI = "https://api.openai.com/v1/";
     private static final String SPEECH_MODEL = "gpt-transcribe";
     private static final String CHAT_MODEL = "gpt-6-luna";      // the cheapest one; enough for this
-    private static final int MAX_OUTPUT_TOKENS = 4000;
+    private static final int MAX_OUTPUT_TOKENS = 16000;      // thinking counts too
+    private static final List<String> EFFORTS = Arrays.asList("low", "medium", "high");
     private static final int MAX_LOOKUPS = 3;
     private static final int MAX_OFFERED = 100;
     private static final int DAILY_LIMIT = 100;                 // spoken requests, a guard against runaway cost
@@ -73,14 +74,20 @@ final class MusicAssistant {
             + "song: 1曲を探して流す。target は「歌手名 曲名」。カバーやライブ版などを頼まれたら、その言葉も付ける。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
             + "songs: find_songs の show で見た曲から選んで流す。numbers に曲の番号を流す順に入れる。最大50。\n"
             + "next: count 曲先へ進む。previous: count 曲前に流した曲へ戻る。restart: 今の曲を最初から。\n"
+            + "loop_one: 今の曲だけを繰り返す。「ループして」「リピートして」とだけ言われたらこれ。loop_all: プレイリストや流している曲全部を繰り返す。loop_off: 繰り返しをやめる。\n"
+            + "like: 今流れている曲にいいねを付ける。「この曲いいね」「気に入った」もこれ。unlike: そのいいねを外す。いいねした曲を流す頼みではない。\n"
             + "pause: 止める。resume: 再開する。none: それ以外の全部。普通の会話や質問はこれで、say で答える。\n"
             + "volume_change: 音量を今から count % 上げる。下げるなら負の数。量を言われなければ10。"
             + "volume_set: 音量を count % にする。最大なら100、消音なら0。"
             + "音量の target は、音楽、マップ、ナビ(あなたの声)、エンジンのどれかを言われたらその名前、なければ空文字。\n"
             + "layout: モニターの画面に出すアプリと並びを変える。target は左から順に クリッパー、マップ、音楽 を + でつなぐ。1つなら全画面、2つなら左右に分割、3つは不可。"
-            + "スマホ側に出すものは後ろに @スマホ を付けて最後に足す。例: クリッパー+マップ、マップ+音楽+クリッパー@スマホ。"
-            + "メーターやナビ画面はクリッパーのこと。左右を言われなければクリッパーを左にする。片方だけ替える頼みなら、会話にある今の並びのもう片方を残す。"
+            + "スマホ側に出すものは後ろに @スマホ を付けて最後に足す。例: クリッパー+マップ、マップ+音楽+クリッパー@スマホ。スマホのことだけ頼まれたら クリッパー@スマホ のように1つだけ書く。"
+            + "メーターやナビ画面はクリッパーのこと。左右を言われなければクリッパーを左にする。片方だけ替える頼みなら、今の並びのもう片方を残す。今の並びを聞かれただけなら kind は none にして say で答える。"
             + "count は左の幅の%で、普通は50。左を広くなら65、狭くなら35。\n"
+            + "app_close: アプリを終了する。app_restart: アプリを終了して開き直す。target は クリッパー、マップ、音楽 か追加のアプリのどれか1つ。"
+            + "スマホで開き直す頼みなら マップ@スマホ のように書く。「マップを終了して」「閉じて」はこれで、「案内を終わりにして」だけなら nav_end、曲の頭出しは restart。スマホ本体の再起動はできない。\n"
+            + "bluetooth_on: スマホの Bluetooth をオンにする。bluetooth_off: オフにする。bluetooth_connect: 下の Bluetooth スピーカー一覧の機器につないで、そこから音を出す。target は一覧の名前をそのまま写す。名前を言われず一覧に複数あれば、kind は none にしてどれか聞く。もうつながっている機器に音の出口を変えるだけなら output。\n"
+            + "think: あなたが答える前に考える量を変える。target は low、medium、high のどれか。ロー、ミディアム、ハイ、浅く、普通、深くなどと言われる。今の量を聞かれただけなら none で答える。\n"
             + "nav_start: 道案内を始める。target は行き先の名前か住所。stops は寄る場所を順に。avoid は避けるもの。"
             + "案内中に高速などを避けたいと言われたら、会話にある同じ行き先と stops でもう一度 nav_start。\n"
             + "nav_stop: 今の案内に寄り道を足す。target は場所の名前。shop で見つけた店なら " + Guidance.FOUND + "。\n"
@@ -276,8 +283,10 @@ final class MusicAssistant {
             Map<String, String> playlists = playlists(context);
             String instructions = INSTRUCTIONS
                     + "今は" + new SimpleDateFormat("yyyy-MM-dd EEEE HH:mm", Locale.JAPAN).format(new Date()) + "。週は月曜から。\n"
+                    + MonitorGuardService.describeLayout(context)
                     + addedApps(context)
                     + engines(context)
+                    + "Bluetooth スピーカー一覧: " + new JSONArray(PhoneSettings.speakers(context)) + "。今の考える量: " + effort(context) + "。\n"
                     + "プレイリスト一覧: " + new JSONArray(playlists.keySet());
             JSONArray input = new JSONArray();
             for (String[] turn : turns) {
@@ -291,7 +300,7 @@ final class MusicAssistant {
                         .put("model", CHAT_MODEL)
                         .put("store", false)
                         .put("include", new JSONArray().put("reasoning.encrypted_content"))
-                        .put("reasoning", new JSONObject().put("effort", "low"))
+                        .put("reasoning", new JSONObject().put("effort", effort(context)))
                         .put("max_output_tokens", MAX_OUTPUT_TOKENS)
                         .put("instructions", instructions)
                         .put("input", input)
@@ -343,6 +352,9 @@ final class MusicAssistant {
                 JSONObject body = new JSONObject(json);
                 json = body.put("say", fitting(body.getString("say"), heard)).toString();
                 Reply reply = readReply(body, offered);
+                if (reply.kind.equals("think") && EFFORTS.contains(reply.target)) {
+                    prefs(context).edit().putString("effort", reply.target).apply();
+                }
                 if (reply.kind.equals("memory_set")) {
                     setKeptTurns(context, reply.count, reply.target.equals("today"));
                 }
@@ -382,6 +394,16 @@ final class MusicAssistant {
         return end < 0 ? text : text.substring(0, end);
     }
 
+    static void nextEffort(Context context) {
+        int next = (EFFORTS.indexOf(effort(context)) + 1) % EFFORTS.size();
+        prefs(context).edit().putString("effort", EFFORTS.get(next)).apply();
+    }
+
+    /** low, medium or high */
+    static String effort(Context context) {
+        return prefs(context).getString("effort", "low");
+    }
+
     private static String engines(Context context) {
         StringBuilder list = new StringBuilder("エンジン一覧(name: 特徴、最高回転数): ");
         for (EngineSound.Kind kind : EngineSound.KINDS) {
@@ -392,13 +414,14 @@ final class MusicAssistant {
 
     private static String addedApps(Context context) {
         Map<String, String> added = MonitorApps.added(context);
-        String others = "クリッパー、マップ、音楽と追加のアプリのほかは、画面に出すことも音量を変えることもできない。"
+        String others = "マップは Google マップ、音楽は YouTube Music のことで、どちらも最初から使える。"
+                + "クリッパー、マップ、音楽と追加のアプリのほかは、画面に出すことも、終了や再起動も、音量を変えることもできない。"
                 + "頼まれたら別のアプリで代用せず、kind は none にして、設定で追加されていないと say で伝える。"
-                + "これは画面と音量を頼まれたときだけの話で、アプリの使い方を聞かれたら、どのアプリでも普通に教える。"
+                + "これは画面、終了、音量を頼まれたときだけの話で、アプリの使い方を聞かれたら、どのアプリでも普通に教える。"
                 + "スマホに入っているかどうかは分からないので、それには触れない。"
                 + "YouTube と音楽（YouTube Music）は別のアプリ。\n";
         return added.isEmpty() ? "追加のアプリ: なし。" + others : "追加のアプリ: " + new JSONArray(added.keySet())
-                + "。layout と音量の target に、この名前をそのまま使える。中の操作はできない。" + others;
+                + "。layout、app_close、app_restart、音量の target に、この名前をそのまま使える。中の操作はできない。" + others;
     }
 
     /** The key for AppVolume, or null for a name that isn't known. */
@@ -433,7 +456,7 @@ final class MusicAssistant {
         JSONObject request = new JSONObject()
                 .put("model", CHAT_MODEL)
                 .put("store", false)
-                .put("reasoning", new JSONObject().put("effort", "low"))
+                .put("reasoning", new JSONObject().put("effort", effort(context)))
                 .put("max_output_tokens", MAX_OUTPUT_TOKENS)
                 .put("instructions", "車の中の人に声で答える、普通のアシスタント。話し言葉で書き、記号、箇条書き、URL、出典は書かない。"
                         + "自然に2、3文で答え、" + LENGTH + "確かでないことはそう言う。"
@@ -449,8 +472,8 @@ final class MusicAssistant {
         JSONObject text = new JSONObject().put("type", "string");
         JSONObject number = new JSONObject().put("type", "integer");
         JSONArray kinds = new JSONArray(Arrays.asList(
-                "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume",
-                "volume_change", "volume_set", "layout", "nav_start", "nav_stop", "nav_end", "nav_info",
+                "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume", "loop_one", "loop_all", "loop_off", "like", "unlike",
+                "volume_change", "volume_set", "layout", "app_close", "app_restart", "bluetooth_on", "bluetooth_off", "bluetooth_connect", "think", "nav_start", "nav_stop", "nav_end", "nav_info",
                 "map_show", "shop", "web", "drives", "engine_set", "engine_on", "engine_off", "speed_set", "speed_off", "theme", "output", "memory_set", "memory_get", "none"));
         return object(new JSONObject()
                 .put("say", text)
@@ -763,7 +786,7 @@ final class MusicAssistant {
     static HttpURLConnection open(String url) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setConnectTimeout(8000);
-        connection.setReadTimeout(40000);      // long answers arrive in one piece
+        connection.setReadTimeout(120000);      // long answers arrive in one piece
         return connection;
     }
 

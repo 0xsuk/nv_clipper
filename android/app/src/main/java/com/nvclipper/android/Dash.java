@@ -6,6 +6,9 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.graphics.drawable.Drawable;
+import android.text.SpannableString;
+import android.text.style.ImageSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -39,6 +42,8 @@ final class Dash extends ViewGroup {
     final TextView clock;
     final TextView date;
     final TextView link;
+    final TextView think;
+    private String thinkShown;
     private final TextView name;
     private final TextView detail;
     private final TextView position;
@@ -86,6 +91,13 @@ final class Dash extends ViewGroup {
         link = add("", Look.MUTED, Look.medium(context));
         link.setGravity(Gravity.CENTER_VERTICAL);
         link.setOnClickListener(v -> host.openSettings());
+        think = add("", Look.MUTED, Look.medium(context));
+        think.setGravity(Gravity.CENTER_VERTICAL);
+        think.setPadding(dp(14), 0, dp(14), 0);
+        think.setOnClickListener(v -> {
+            MusicAssistant.nextEffort(context);
+            showLink(link.getText().toString(), MusicAssistant.effort(context));
+        });
         theme = icon(v -> host.toggleTheme());
         settings = icon(v -> host.openSettings());
         settings.setImageResource(R.drawable.ic_settings);
@@ -137,6 +149,7 @@ final class Dash extends ViewGroup {
         detail.setTextColor(quiet);
         position.setTextColor(quiet);
         link.setTextColor(quiet);
+        think.setTextColor(quiet);
         clock.setTypeface(dark ? Look.light(getContext()) : Look.medium(getContext()));
     }
 
@@ -148,6 +161,24 @@ final class Dash extends ViewGroup {
         name.setAlpha(small ? 0 : on ? 1 : 0.55f);
         car.setLook(dark, on);
         car.show(kind.id);
+    }
+
+    /** The car's connection, and how much the assistant thinks behind a small lamp. */
+    void showLink(String can, String effort) {
+        link.setText(can);
+        String shown = effort + think.getCurrentTextColor() + think.getTextSize();
+        if (shown.equals(thinkShown)) {
+            return;
+        }
+        thinkShown = shown;
+        Drawable lamp = getContext().getDrawable(R.drawable.ic_think).mutate();
+        int side = Math.round(think.getTextSize() * 1.15f);
+        lamp.setBounds(0, 0, side, side);
+        lamp.setTint(think.getCurrentTextColor());
+        SpannableString line = new SpannableString("  " + effort);
+        line.setSpan(new ImageSpan(lamp, ImageSpan.ALIGN_CENTER), 0, 1, 0);
+        think.setText(line);
+        think.setContentDescription("考える量 " + effort);
     }
 
     @Override
@@ -177,6 +208,7 @@ final class Dash extends ViewGroup {
         size(detail, unit * (wide ? 0.034f : 0.044f));
         size(position, unit * (wide ? 0.03f : 0.042f));
         size(link, unit * (wide ? 0.028f : 0.04f));
+        size(think, unit * (wide ? 0.028f : 0.04f));
         int gaugeSide = Math.round(wide ? Math.min(h * 0.96f, w * 0.5f) : Math.min(w * 0.94f, h * 0.5f));
         exactly(gauge, gaugeSide, gaugeSide);
         exactly(car, Math.round(wide ? w * 0.46f : w * 0.94f), Math.round(wide ? h * 0.5f : h * 0.29f));
@@ -184,6 +216,8 @@ final class Dash extends ViewGroup {
             view.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.AT_MOST), MeasureSpec.UNSPECIFIED);
         }
         link.measure(MeasureSpec.makeMeasureSpec(w / 2, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(dp(48), MeasureSpec.EXACTLY));
+        think.measure(MeasureSpec.makeMeasureSpec(w / 2, MeasureSpec.AT_MOST),
                 MeasureSpec.makeMeasureSpec(dp(48), MeasureSpec.EXACTLY));
     }
 
@@ -193,10 +227,13 @@ final class Dash extends ViewGroup {
         exactly(car, Math.round(side * 0.42f), Math.round(side * 0.27f));
         size(clock, side * 0.075f);
         size(link, side * 0.03f);
+        size(think, side * 0.03f);
         for (TextView view : new TextView[]{clock, date, name, detail, position}) {
             view.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.AT_MOST), MeasureSpec.UNSPECIFIED);
         }
         link.measure(MeasureSpec.makeMeasureSpec(w / 2, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(dp(36), MeasureSpec.EXACTLY));
+        think.measure(MeasureSpec.makeMeasureSpec(w / 2, MeasureSpec.AT_MOST),
                 MeasureSpec.makeMeasureSpec(dp(36), MeasureSpec.EXACTLY));
     }
 
@@ -230,6 +267,7 @@ final class Dash extends ViewGroup {
             at(theme, right - theme.getMeasuredWidth(), top);
             at(settings, theme.getLeft() - settings.getMeasuredWidth(), theme.getTop());
             at(link, left + edge / 2, bottom - link.getMeasuredHeight());
+            at(think, link.getRight(), link.getTop());
             return;
         }
         if (w > h) {
@@ -258,6 +296,7 @@ final class Dash extends ViewGroup {
             at(detail, right - edge - detail.getMeasuredWidth(), name.getBottom() + edge / 5);
         }
         at(link, left + edge, bottom - link.getMeasuredHeight() - edge / 6);
+        at(think, link.getRight(), link.getTop());
     }
 
     private static void at(View view, int left, int top) {

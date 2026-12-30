@@ -21,23 +21,16 @@ import java.nio.file.Files;
  */
 @SuppressLint("ViewConstructor")
 final class SpeedLight extends View {
-    // ASSUMED, not measured on this car: a Nissan layout, km/h times 100 in bytes 4 and 5.
-    // Find the real frame by comparing a CAN log with the GPS speed, then change only these four lines.
-    private static final int CAN_ID = 0x284;
-    private static final int HIGH_BYTE = 4;
-    private static final int LOW_BYTE = 5;
-    private static final double KMH_PER_STEP = 0.01;
-
     private static final int FASTEST_KMH = 180;         // anything above is not a speed
-    private static final int FRESH_MS = 1000;
+    private static final int FRESH_MS = 3000;
     private static final float SHOWN_FROM = 3;          // km/h away from the chosen speed
     private static final float HIDDEN_BELOW = 2;        // less, so that it doesn't flicker at the border
     private static final float FULL_AT = 10;
     private static final int SLOWER = 0x3D8BFF;
     private static final int FASTER = 0xFFB020;
 
-    private static volatile double canSpeed;
-    private static volatile long canAt = -FRESH_MS;
+    private static volatile double carSpeed;
+    private static volatile long carAt = -FRESH_MS;
     private static volatile int wanted;                 // km/h, 0 when off
     private static volatile double speedWhenAsked = Double.NaN;
 
@@ -51,24 +44,21 @@ final class SpeedLight extends View {
 
     // --- the car ---
 
-    /** On the reader thread, for every frame. */
-    static void onFrame(int id, int[] data) {
-        if (id != CAN_ID || data.length <= Math.max(HIGH_BYTE, LOW_BYTE)) {
-            return;
-        }
-        double speed = (data[HIGH_BYTE] << 8 | data[LOW_BYTE]) * KMH_PER_STEP;
-        if (speed <= FASTEST_KMH) {
-            canSpeed = speed;
-            canAt = SystemClock.elapsedRealtime();
+    /**
+     * The GPS speed, about a second late. It will do until the car's own frame is known: compare a file of
+     * CanLog, and then call this for every such frame.
+     */
+    static void onSpeed(double kmh) {
+        if (kmh <= FASTEST_KMH) {
+            carSpeed = kmh;
+            carAt = SystemClock.elapsedRealtime();
         }
     }
 
-    /** km/h, or NaN while the car doesn't tell it. */
+    /** km/h, or NaN while it isn't known. */
     static double now(Context context) {
-        if (SystemClock.elapsedRealtime() - canAt < FRESH_MS) {
-            return canSpeed;
-        }
-        return typed(context);
+        double typed = typed(context);
+        return !Double.isNaN(typed) ? typed : SystemClock.elapsedRealtime() - carAt < FRESH_MS ? carSpeed : Double.NaN;
     }
 
     /** Test aid: a speed left in the private cache folder (adb run-as), in debug builds only. */

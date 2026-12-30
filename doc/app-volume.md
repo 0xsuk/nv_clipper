@@ -20,3 +20,4 @@ USB の音声アダプタは、何も刺さっていなくても Android が音�
 ```
 adb shell appops set --uid com.nvclipper.android MEDIA_ROUTING_CONTROL allow
 ```
+- ほかのアプリの音量は、スマホを再起動すると 100% に戻る（起動回数 `BOOT_COUNT` で見分ける）。ナビの声とエンジン音の音量は残る

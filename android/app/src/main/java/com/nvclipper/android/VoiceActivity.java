@@ -349,8 +349,37 @@ public class VoiceActivity extends Activity {
         side = reply.side;
         Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count + " stops " + reply.stops.size() + " avoid " + reply.avoid);
         if (reply.kind.equals("layout")) {
-            String refusal = !MonitorGuardService.canArrange() ? "モニターがつながっていません"
-                    : MonitorLayout.parse(this, reply.target, reply.count) == null ? "その並べ方はできません" : null;
+            MonitorLayout wanted = MonitorLayout.parse(this, reply.target, reply.count);
+            String refusal = wanted == null ? "その並べ方はできません"
+                    : !MonitorGuardService.canArrange() && wanted.onPhone.isEmpty() ? "モニターがつながっていません" : null;
+            if (refusal != null) {
+                handler.post(() -> sayAndClose(refusal));
+                return;
+            }
+        }
+        if (reply.kind.equals("app_close") || reply.kind.equals("app_restart")) {
+            String name = MonitorLayout.appIn(this, reply.target);
+            String refusal = name == null ? "そのアプリは設定で追加されていません"
+                    : name.equals(getPackageName()) ? null : MonitorGuardService.whyNotPress(this);
+            if (refusal != null) {
+                handler.post(() -> sayAndClose(refusal));
+                return;
+            }
+        }
+        if (PlayerButtons.knows(reply.kind)) {      // before the reply, which may have to say that it failed
+            String refusal = PlayerButtons.set(this, reply.kind);
+            if (refusal != null) {
+                handler.post(() -> sayAndClose(refusal));
+                return;
+            }
+        }
+        if (reply.kind.startsWith("bluetooth_")) {
+            boolean on = reply.kind.equals("bluetooth_on");
+            boolean connect = reply.kind.equals("bluetooth_connect");
+            String refusal = connect && !PhoneSettings.speakers(this).contains(reply.target) ? "そのスピーカーは、このスマホとペア設定されていません"
+                    : !connect && PhoneSettings.isBluetoothOn(this) == on ? "ブルートゥースはもう" + (on ? "オンです" : "オフです")
+                    : checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                    ? "ブルートゥースの許可がありません" : MonitorGuardService.whyNotPress(this);
             if (refusal != null) {
                 handler.post(() -> sayAndClose(refusal));
                 return;
@@ -633,7 +662,26 @@ public class VoiceActivity extends Activity {
     private void control(MusicAssistant.Reply reply) {
         switch (reply.kind) {
             case "layout":
-                MonitorGuardService.arrange(MonitorLayout.parse(this, reply.target, reply.count));
+                MonitorLayout wanted = MonitorLayout.parse(this, reply.target, reply.count);
+                if (MonitorGuardService.canArrange()) {
+                    MonitorGuardService.arrange(wanted);
+                } else if (wanted != null && !wanted.onPhone.isEmpty()) {
+                    MonitorGuardService.openOnPhone(this, wanted.onPhone.get(0));
+                }
+                break;
+            case "bluetooth_on":
+            case "bluetooth_off":
+                MonitorGuardService.switchBluetooth(reply.kind.equals("bluetooth_on"));
+                break;
+            case "bluetooth_connect":
+                MonitorGuardService.connectBluetooth(reply.target);
+                break;
+            case "app_close":
+                MonitorGuardService.stopApp(getApplicationContext(), MonitorLayout.appIn(this, reply.target));
+                break;
+            case "app_restart":
+                MonitorGuardService.restartApp(getApplicationContext(), MonitorLayout.appIn(this, reply.target),
+                        MonitorLayout.namesPhone(reply.target));
                 break;
             case "nav_start":
             case "nav_stop":

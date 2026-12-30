@@ -35,6 +35,7 @@ final class AppVolume {
     static final String VOICE = "voice";
     static final String ENGINE = "engine";
     private static final String OTHER = "uid:";
+    private static final String BOOT = "boot count";
     private static final String MAPS = "com.google.android.apps.maps";
     /** Percent; a turn must not be missed because of a conversation */
     private static final int MAPS_WHILE_TALKING = 40;
@@ -69,6 +70,7 @@ final class AppVolume {
             return;
         }
         app = context.getApplicationContext();
+        forgetAfterReboot();
         HandlerThread thread = new HandlerThread("app-volume");
         thread.start();
         worker = new Handler(thread.getLooper());
@@ -80,6 +82,15 @@ final class AppVolume {
             }
         }, worker);
         scanSoon(0);
+    }
+
+    /** Other apps are at 100 again after the phone restarts; the assistant's own voice keeps its volume. */
+    private static void forgetAfterReboot() {
+        int boot = Settings.Global.getInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, 0);
+        if (prefs(app).getInt(BOOT, -1) != boot) {
+            int voice = get(app, VOICE);
+            prefs(app).edit().clear().putInt(VOICE, voice).putInt(BOOT, boot).apply();
+        }
     }
 
     /** 0 to 100 */

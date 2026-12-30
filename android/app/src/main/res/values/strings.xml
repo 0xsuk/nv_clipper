@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">NV Clipper CAN</string>
     <string name="monitor_guard_label">NV Clipper モニター</string>
-    <string name="monitor_guard_description">外部モニターがつながると NV Clipper を開き、許可したアプリだけをモニターで使えるようにします。開いたアプリの名前だけを使い、画面の内容は読みません。</string>
+    <string name="monitor_guard_description">外部モニターがつながると NV Clipper を開き、許可したアプリだけをモニターで使えるようにします。画面の内容を読むのは、アプリの終了や Bluetooth の切り替えを頼まれて、スマホの設定のボタンを押すときだけです。</string>
     <string name="monitor_settings_title">モニターで使えるアプリ</string>
     <string name="monitor_open_accessibility">ユーザー補助の設定を開く</string>
     <string name="openai_key">OpenAI の API キー</string>
@@ -42,6 +42,8 @@
     <string name="link_none">CAN 未接続</string>
     <string name="link_waiting">CAN 待機中</string>
     <string name="link_live">CAN</string>
+    <string name="link_recording">CAN 記録中</string>
+    <string name="link_no_gps">CAN 記録中（GPS 待ち）</string>
     <string name="mode_dark">画面: ダーク</string>
     <string name="mode_light">画面: ライト</string>
     <string name="monitor_apps">モニターで使えるアプリとキー</string>
@@ -59,4 +61,10 @@
     <string name="output">音の出口</string>
     <string name="to_light">ライトモードにする</string>
     <string name="to_dark">ダークモードにする</string>
+    <string name="pay_label">PayPay を開く</string>
+    <string name="pay_missing">PayPay が入っていません</string>
+    <string name="pay_not_permitted">パソコンからの許可がまだありません</string>
+    <string name="pay_paused">クリッパーのモニター操作とアプリ音量を止めています</string>
+    <string name="pay_paused_detail">PayPay を閉じて30秒たつと、元に戻ります</string>
+    <string name="pay_back_on">今すぐ戻す</string>
 </resources>

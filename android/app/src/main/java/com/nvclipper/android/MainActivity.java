@@ -126,11 +126,15 @@ public class MainActivity extends Activity {
                     selectByDeviceName(device.getDeviceName());
                 }
                 renderUsbState();
+                if (granted) {
+                    connectByItself();
+                }
                 return;
             }
             if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 setStatus("USB device attached.");
                 scanUsb();
+                connectByItself();
                 return;
             }
             if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
@@ -158,6 +162,8 @@ public class MainActivity extends Activity {
     };
 
     private static boolean askedForPlace;
+    private static boolean stayDisconnected;
+    private static String askedForUsb;
 
     private final SharedPreferences.OnSharedPreferenceChangeListener themeListener = (prefs, key) -> {
         dark = prefs.getBoolean("dark", true);
@@ -235,6 +241,8 @@ public class MainActivity extends Activity {
         if (reconnectOnStart) {
             setStatus("Reconnecting CAN adapter...");
             mainHandler.postDelayed(this::tryReconnectAfterResume, 300);
+        } else {
+            connectByItself();
         }
     }
 
@@ -298,6 +306,19 @@ public class MainActivity extends Activity {
         handActive = false;
         handTarget = -1;
         renderScheduled = false;
+    }
+
+    /** Plugging the adapter in is enough; only "Disconnect" in the settings keeps it off. */
+    private void connectByItself() {
+        if (serialPort != null || stayDisconnected || selectedEntry == null || selectedEntry.driver == null) {
+            return;
+        }
+        if (usbManager.hasPermission(selectedEntry.device)) {
+            connectSerial();
+        } else if (!selectedEntry.device.getDeviceName().equals(askedForUsb)) {
+            askedForUsb = selectedEntry.device.getDeviceName();
+            requestSelectedPermission();
+        }
     }
 
     private void tryReconnectAfterResume() {
@@ -547,6 +568,13 @@ public class MainActivity extends Activity {
         hideSystemBar(this);
     }
 
+    static void close() {
+        MainActivity activity = onScreen == null ? null : onScreen.get();
+        if (activity != null) {
+            activity.finishAndRemoveTask();
+        }
+    }
+
     /** From a window to true full screen. While other windows are open, only the app itself may ask for it. */
     static void fillMonitor() {
         MainActivity activity = onScreen == null ? null : onScreen.get();
@@ -658,6 +686,7 @@ public class MainActivity extends Activity {
         permissionButton.setOnClickListener(v -> requestSelectedPermission());
         connectButton = button("Connect");
         connectButton.setOnClickListener(v -> {
+            stayDisconnected = serialPort != null;
             if (serialPort == null) {
                 connectSerial();
             } else {
@@ -737,6 +766,12 @@ public class MainActivity extends Activity {
         }
         if (selectedEntry == null && !entries.isEmpty()) {
             selectedEntry = entries.get(0);
+            for (DeviceEntry entry : entries) {      // a hub or a speaker may come first
+                if (entry.driver != null) {
+                    selectedEntry = entry;
+                    break;
+                }
+            }
         }
         renderDeviceList();
         renderUsbState();
@@ -863,6 +898,7 @@ public class MainActivity extends Activity {
             serialPort = port;
             resetVehicleState();
             setupSlcan(port);
+            CanLog.start(this);
             startReaderThread(port, ++connectionGeneration);
             setStatus("SLCAN open. Waiting for CAN frames 0x124 / 0x13F / 0x3D0.");
         } catch (IOException | RuntimeException exc) {
@@ -894,7 +930,7 @@ public class MainActivity extends Activity {
     }
 
     private void readLoop(UsbSerialPort port, int generation) {
-        byte[] buffer = new byte[256];
+        byte[] buffer = new byte[4096];
         StringBuilder line = new StringBuilder(96);
         try {
             while (reading && generation == connectionGeneration) {
@@ -930,7 +966,7 @@ public class MainActivity extends Activity {
         }
         CanFrame frame = parseSlcanFrame(rawLine.trim());
         if (frame != null) {
-            SpeedLight.onFrame(frame.id, frame.data);
+            CanLog.onFrame(frame.id, frame.data);
         }
         if (frame == null || !isRelevantCanId(frame.id)) {
             return;
@@ -1057,7 +1093,7 @@ public class MainActivity extends Activity {
         } else if (!handActive) {
             dash.gauge.setRpm(0);
         }
-        dash.link.setText(serialPort == null ? R.string.link_none : live ? R.string.link_live : R.string.link_waiting);
+        dash.showLink(getString(serialPort == null ? R.string.link_none : CanLog.state()), MusicAssistant.effort(this));
         if (settings.getVisibility() != View.VISIBLE) {
             return;
         }
@@ -1089,6 +1125,9 @@ public class MainActivity extends Activity {
     private synchronized void disconnectSerial(boolean sendClose) {
         reading = false;
         connectionGeneration++;
+        if (serialPort != null) {
+            CanLog.stop();
+        }
         UsbSerialPort port = serialPort;
         UsbDeviceConnection connection = usbConnection;
         readerThread = null;

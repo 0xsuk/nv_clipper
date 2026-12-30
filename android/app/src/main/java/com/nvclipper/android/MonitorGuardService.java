@@ -2,6 +2,7 @@ package com.nvclipper.android;
 
 import android.accessibilityservice.AccessibilityService;
 import android.app.ActivityOptions;
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -36,11 +37,14 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Turns the external monitor into a car screen:
@@ -220,6 +224,83 @@ public class MonitorGuardService extends AccessibilityService {
         }
     }
 
+    /** What the monitor shows, from left to right; empty without a monitor. */
+    static List<String> panes() {
+        return canArrange() ? layout.panes : Collections.emptyList();
+    }
+
+    static String describeLayout(Context context) {
+        return canArrange() ? "今のモニターの並び: " + layout.describe(context) + "。\n"
+                : "今モニターはつながっていない。使えるのはスマホの画面だけなので、アプリを出す頼みは layout で target を 名前@スマホ にする。\n";
+    }
+
+    /** Why nothing can be pressed on the phone's screen just now, or null. */
+    static String whyNotPress(Context context) {
+        return running == null ? "ユーザー補助で NV Clipper をオンにしてください"
+                : running.getSystemService(KeyguardManager.class).isKeyguardLocked() ? "スマホのロックを外してからもう一度言ってください" : null;
+    }
+
+    static void switchBluetooth(boolean on) {
+        if (running != null) {
+            new PhoneSettings(running).switchBluetooth(on);
+        }
+    }
+
+    static void connectBluetooth(String name) {
+        if (running != null) {
+            new PhoneSettings(running).connectBluetooth(name);
+        }
+    }
+
+    static void stopApp(Context context, String packageName) {
+        if (packageName.equals(context.getPackageName()) && EngineSound.isOn()) {
+            MainActivity.chooseEngine(context, null);
+        }
+        end(context, packageName, stopped -> {
+            if (stopped && canArrange() && layout.has(packageName)) {
+                MonitorLayout rest = layout.without(packageName);
+                if (rest != null) {
+                    arrange(rest);
+                } else if (!packageName.equals(context.getPackageName())) {
+                    arrange(MonitorLayout.single(context.getPackageName()));
+                }
+            }
+        });
+    }
+
+    /** Ends the app and opens it where it was, or on the phone. */
+    static void restartApp(Context context, String packageName, boolean onPhone) {
+        end(context, packageName, stopped -> {
+            if (!canArrange()) {
+                openOnPhone(context, packageName);
+            } else if (onPhone && !layout.onPhone.contains(packageName)) {
+                MonitorLayout rest = layout.without(packageName);
+                arrange((rest != null ? rest : MonitorLayout.single(
+                        packageName.equals(context.getPackageName()) ? NavListener.MAPS : context.getPackageName()))
+                        .withPhone(packageName));
+            } else {
+                arrange(layout.has(packageName) ? layout : MonitorLayout.single(packageName));
+            }
+        });
+    }
+
+    private static void end(Context context, String packageName, Consumer<Boolean> then) {
+        if (packageName.equals(context.getPackageName())) {      // stopping its process would switch off this service
+            MainActivity.close();
+            new Handler(Looper.getMainLooper()).postDelayed(() -> then.accept(true), 700);
+        } else if (running != null) {
+            new PhoneSettings(running).stop(packageName, then);
+        }
+    }
+
+    static void openOnPhone(Context context, String packageName) {
+        Intent intent = context.getPackageManager().getLaunchIntentForPackage(packageName);
+        if (intent != null) {
+            (running != null ? running : context).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    optionsFor(packageName, Display.DEFAULT_DISPLAY));
+        }
+    }
+
     static boolean keepsOnPhone(String packageName) {
         return canArrange() && layout.onPhone.contains(packageName);
     }
@@ -235,7 +316,11 @@ public class MonitorGuardService extends AccessibilityService {
                     layout.isFullScreen(running, packageName) ? 1 : 5);      // WINDOWING_MODE_FULLSCREEN, _FREEFORM
             return bundle;
         }
-        return options.toBundle();
+        Bundle bundle = options.toBundle();
+        if (displayId == Display.DEFAULT_DISPLAY) {      // a window from the monitor would keep its size on the phone
+            bundle.putInt("android.activity.windowingMode", 1);      // WINDOWING_MODE_FULLSCREEN
+        }
+        return bundle;
     }
 
     /** Before opening an app whose place was named in the same request. */
