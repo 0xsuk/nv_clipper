@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
     private Button connectButton;
     private Button themeButton;
     private Button stretchButton;
+    private Button creditButton;
     private Button delayButton;
     private TextView soundText;
     private TextView statusText;
@@ -629,6 +630,7 @@ public class MainActivity extends Activity {
 
     private void showSettings() {
         settings.bringToFront();
+        showCredit();
         settings.setVisibility(View.VISIBLE);
         renderSoundSettings();
     }
@@ -663,6 +665,11 @@ public class MainActivity extends Activity {
             apps.setOnClickListener(v -> startActivity(new Intent(this, MonitorSettingsActivity.class)));
             page.addView(row(apps), spaced());
         }
+
+        creditButton = button("");
+        creditButton.setOnClickListener(v -> askCredit());
+        page.addView(row(creditButton), spaced());
+        showCredit();
 
         stretchButton = button("");
         stretchButton.setOnClickListener(v -> {
@@ -710,6 +717,35 @@ public class MainActivity extends Activity {
         }
         page.addView(credits, spaced());
         shell.addView(settings, fill());
+    }
+
+    private void showCredit() {
+        creditButton.setText(Credit.isSet(this) ? getString(R.string.credit_left, Credit.left(this)) : getString(R.string.credit_enter));
+    }
+
+    private void askCredit() {
+        android.widget.EditText amount = new android.widget.EditText(this);
+        amount.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        amount.setHint(R.string.credit_hint);
+        LinearLayout box = vertical();
+        box.setPadding(dp(24), dp(8), dp(24), 0);
+        box.addView(amount, matchWrap());
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.credit_title)
+                .setMessage(getString(R.string.credit_explain, Credit.used(this)))
+                .setView(box)
+                .setPositiveButton(R.string.credit_save, (dialog, which) -> {
+                    try {
+                        Credit.set(this, Double.parseDouble(amount.getText().toString().trim()));
+                    } catch (NumberFormatException exc) {
+                        return;      // nothing entered
+                    }
+                    showCredit();
+                })
+                .setNeutralButton(R.string.credit_open, (dialog, which) ->
+                        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Credit.PAGE))))
+                .setNegativeButton(R.string.engine_close, null)
+                .show();
     }
 
     private void renderSoundSettings() {

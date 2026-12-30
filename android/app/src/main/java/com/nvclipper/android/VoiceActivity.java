@@ -43,7 +43,7 @@ public class VoiceActivity extends Activity {
     private static final int AFTER_GUIDANCE_MS = 1500;
     private static final int LINGER_MS = 5000;
     /** Answers that are not followed by another screen */
-    private static final Set<String> STAYS = Set.of("none", "web", "shop", "nav_info", "memory_get", "memory_set");
+    private static final Set<String> STAYS = Set.of("none", "web", "shop", "where", "look", "nav_info", "memory_get", "memory_set");
     private static final String TAG = "NvVoice";
     private static final String VOICE = "ja-jp-x-jab-local";
     private static final float SPEECH_RATE = 1.25f;

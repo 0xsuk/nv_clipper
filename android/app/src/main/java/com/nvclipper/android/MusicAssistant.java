@@ -3,6 +3,7 @@ package com.nvclipper.android;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.media.MediaMetadataRetriever;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -94,7 +95,9 @@ final class MusicAssistant {
             + "nav_end: 案内を終える。nav_info: 次の曲がり角、到着時刻、残りの距離を聞かれたとき。say は空文字。\n"
             + "map_show: 案内はせず、場所や近くの店をマップに出す。target は検索する言葉。\n"
             + "shop: 今の道のこの先か近くで、次のガソリンスタンドやコンビニを探す。target は ガソリンスタンド、コンビニ、両方なら ガソリンスタンドかコンビニ。say は空文字。\n"
-            + "web: 今いる場所、天気、ニュース、店や観光、アプリやサービスの今の操作方法など、調べたほうが確かな質問。target は会話を補った、それだけで分かる質問文。詳しく、長くてもいい、などと言われたら、それも書く。say は空文字。\n"
+            + "where: 今どこ、ここはどこ、など、今いる場所を聞かれた。say は空文字。\n"
+            + "look: 車の外に見えるもの、右や左にある建物や山は何かを聞かれた。target は 右、左、前、指定がなければ 全部。say は空文字。\n"
+            + "web: 天気、ニュース、店や観光、アプリやサービスの今の操作方法など、調べたほうが確かな質問。target は会話を補った、それだけで分かる質問文。詳しく、長くてもいい、などと言われたら、それも書く。say は空文字。\n"
             + "output: 音をどこから出すか。target は スマホ、スピーカー、モニター、ブルートゥース のどれか1つだけ。USB やイヤホン端子につないだものはスピーカー。\n"
             + "theme: クリッパーの画面の明るさ。target は ライト か ダーク。\n"
             + "drives: 走った道と流れた曲の記録を開く。\n"
@@ -271,10 +274,21 @@ final class MusicAssistant {
         }
         write(body, "\r\n--" + boundary + "--\r\n");
         try {
-            return openAi(context, "audio/transcriptions", "multipart/form-data; boundary=" + boundary,
+            String text = openAi(context, "audio/transcriptions", "multipart/form-data; boundary=" + boundary,
                     body.toByteArray()).getString("text").trim();
+            Credit.usedSpeech(context, seconds(audio));
+            return text;
         } catch (JSONException exc) {
             throw new IOException("unreadable transcription", exc);
+        }
+    }
+
+    private static float seconds(File audio) {
+        try (MediaMetadataRetriever reader = new MediaMetadataRetriever()) {
+            reader.setDataSource(audio.getPath());
+            return Integer.parseInt(reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)) / 1000f;
+        } catch (IOException | RuntimeException exc) {
+            return 5;      // about one question
         }
     }
 
@@ -437,6 +451,10 @@ final class MusicAssistant {
                 String guidance = NavListener.describe();
                 return !NavListener.isPermitted(context) ? "マップの通知を読む許可がありません"
                         : guidance == null ? "今は案内していません" : guidance;
+            case "look":
+                return Places.look(context, reply.target);
+            case "where":
+                return Places.where(context);
             case "shop":
                 return Places.nextShop(context, reply.target);
             case "web":
@@ -474,7 +492,7 @@ final class MusicAssistant {
         JSONArray kinds = new JSONArray(Arrays.asList(
                 "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume", "loop_one", "loop_all", "loop_off", "like", "unlike",
                 "volume_change", "volume_set", "layout", "app_close", "app_restart", "bluetooth_on", "bluetooth_off", "bluetooth_connect", "think", "nav_start", "nav_stop", "nav_end", "nav_info",
-                "map_show", "shop", "web", "drives", "engine_set", "engine_on", "engine_off", "speed_set", "speed_off", "theme", "output", "memory_set", "memory_get", "none"));
+                "map_show", "shop", "where", "look", "web", "drives", "engine_set", "engine_on", "engine_off", "speed_set", "speed_off", "theme", "output", "memory_set", "memory_get", "none"));
         return object(new JSONObject()
                 .put("say", text)
                 .put("kind", new JSONObject().put("type", "string").put("enum", kinds))
@@ -678,6 +696,9 @@ final class MusicAssistant {
             int status = connection.getResponseCode();
             if (status == 200) {
                 JSONObject answer = new JSONObject(readAll(connection.getInputStream()));
+                if (path.equals("responses")) {
+                    Credit.usedChat(context, answer);
+                }
                 JSONObject usage = answer.optJSONObject("usage");
                 if (usage != null && usage.has("input_tokens")) {
                     Log.i("NvVoice", "tokens in " + usage.optInt("input_tokens") + " out " + usage.optInt("output_tokens"));

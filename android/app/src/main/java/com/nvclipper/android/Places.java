@@ -5,6 +5,13 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.hardware.GeomagneticField;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
@@ -24,6 +31,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -55,8 +65,24 @@ final class Places {
         }
     }
 
-    @SuppressLint("MissingPermission")
+    /** Answers "where am I": also with an older place, saying how old it is, because indoors there may be no new one. */
+    static String where(Context context) throws MusicAssistant.Trouble {
+        Location at = find(context, 12 * 60);
+        String name = nameOf(context, at);
+        if (name.matches("[-\\d., ]+")) {
+            throw new MusicAssistant.Trouble("位置は取れましたが、住所を調べられませんでした", "no address");
+        }
+        long minutes = age(at) / 60000;
+        return minutes < 10 ? "今は" + name + "のあたりです"
+                : (minutes < 60 ? minutes + "分" : minutes / 60 + "時間") + "前は" + name + "のあたりでした。今の位置はまだ取れていません";
+    }
+
     static Location here(Context context) throws MusicAssistant.Trouble {
+        return find(context, 10);
+    }
+
+    @SuppressLint("MissingPermission")
+    private static Location find(Context context, int oldestMinutes) throws MusicAssistant.Trouble {
         if (!isPermitted(context)) {
             throw new MusicAssistant.Trouble("位置情報が許可されていません", "no location permission");
         }
@@ -82,8 +108,14 @@ final class Places {
         } catch (InterruptedException exc) {
             Thread.currentThread().interrupt();
         }
-        known = latest != null ? latest : manager.getLastKnownLocation(provider);
-        if (known == null || age(known) > 10 * 60 * 1000) {
+        known = latest;
+        for (String name : manager.getProviders(true)) {
+            Location last = manager.getLastKnownLocation(name);
+            if (last != null && (known == null || age(last) < age(known))) {
+                known = last;
+            }
+        }
+        if (known == null || age(known) > oldestMinutes * 60000L) {
             throw new MusicAssistant.Trouble("今いる場所が分かりません", "no location");
         }
         return known;
@@ -134,6 +166,121 @@ final class Places {
         } catch (JSONException exc) {
             throw new IOException("unreadable map answer", exc);
         }
+    }
+
+    /** What stands to the right, to the left or ahead of the car; side is 右, 左, 前 or anything else for all around. */
+    static String look(Context context, String side) throws IOException {
+        Location here = here(context);
+        // The heading of the last drive still holds while the car stands where it stopped
+        boolean driven = moving != null && (age(moving) < 60 * 1000 || moving.distanceTo(here) < 60);
+        Float heading = driven ? (Float) moving.getBearing() : compass(context, here);
+        String wanted = side.contains("右") ? "右" : side.contains("左") ? "左" : side.contains("前") || side.contains("正面") ? "前" : "";
+        String at = String.format(Locale.US, "%.4f,%.4f", here.getLatitude(), here.getLongitude());
+        String near = "[name](around:300," + at + ");";
+        String far = "[name](around:3000," + at + ");";
+        StringBuilder question = new StringBuilder("(");
+        for (String key : new String[]{"shop", "amenity", "tourism", "leisure", "historic", "office", "building", "railway~\"station|halt\""}) {
+            question.append("nwr[").append(key).append("]").append(near);
+        }
+        question.append("nwr[historic=castle]").append(far).append("nwr[tourism=attraction]").append(far)
+                .append("node[natural~\"peak|volcano\"][name](around:15000,").append(at).append("););out center tags 400;");
+        try {
+            JSONArray found = query(question.toString());
+            Map<String, Float> sights = new HashMap<>();      // name and how near it counts
+            Map<String, String> told = new HashMap<>();
+            float[] way = new float[2];
+            for (int i = 0; i < found.length(); i++) {
+                JSONObject item = found.getJSONObject(i);
+                JSONObject point = item.has("center") ? item.getJSONObject("center") : item;
+                JSONObject tags = item.getJSONObject("tags");
+                if (tags.optString("amenity").matches("parking.*|bench|vending_machine|toilets|recycling|post_box|shelter")
+                        || tags.optString("tourism").equals("information")) {
+                    continue;
+                }
+                Location.distanceBetween(here.getLatitude(), here.getLongitude(), point.getDouble("lat"), point.getDouble("lon"), way);
+                String where = "";
+                if (heading != null) {
+                    float turn = ((way[1] - heading) % 360 + 540) % 360 - 180;
+                    where = Math.abs(turn) <= 25 ? "前" : Math.abs(turn) > 150 ? "後ろ" : turn > 0 ? "右" : "左";
+                    if (where.equals("後ろ") || !wanted.isEmpty() && !where.equals(wanted)) {
+                        continue;
+                    }
+                }
+                boolean peak = tags.has("natural");
+                boolean landmark = tags.optString("historic").equals("castle") || tags.optString("tourism").equals("attraction");
+                float rank = way[0] / (peak ? 60 : landmark ? 10 : 1);
+                String name = tags.getString("name");
+                if (rank < sights.getOrDefault(name, Float.MAX_VALUE)) {
+                    sights.put(name, rank);
+                    told.put(name, (wanted.isEmpty() && !where.isEmpty() ? where + "に" : "") + name + "、" + rough(way[0]));
+                }
+            }
+            String start = heading == null ? "車の向きが分からないので右か左かは言えませんが、近くには、"
+                    : (driven ? "" : "スマホの向きで見ると、") + (wanted.isEmpty() ? "" : wanted + "側には、");
+            if (sights.isEmpty()) {
+                return (heading == null ? "近く" : wanted.isEmpty() ? "まわり" : wanted + "側") + "には、地図に名前の載っているものがありません";
+            }
+            List<String> names = new ArrayList<>(sights.keySet());
+            names.sort((a, b) -> Float.compare(sights.get(a), sights.get(b)));
+            StringBuilder answer = new StringBuilder(start);
+            for (int i = 0; i < Math.min(3, names.size()); i++) {
+                answer.append(i == 0 ? "" : "。").append(told.get(names.get(i)));
+            }
+            return answer.append("。地図で調べたので、見えないものもあるかもしれません").toString();
+        } catch (JSONException exc) {
+            throw new IOException("unreadable map answer", exc);
+        }
+    }
+
+    /**
+     * Where the phone points, for a car that stands still: the way its back looks when it is upright, as in a
+     * holder, or its top edge when it lies flat. Null without a compass.
+     */
+    private static Float compass(Context context, Location here) {
+        SensorManager sensors = context.getSystemService(SensorManager.class);
+        Sensor sensor = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+        if (sensor == null) {
+            return null;
+        }
+        float[] turned = new float[9];
+        CountDownLatch done = new CountDownLatch(5);      // the first ones may be old
+        SensorEventListener listener = new SensorEventListener() {
+            @Override
+            public void onSensorChanged(SensorEvent event) {
+                synchronized (turned) {
+                    SensorManager.getRotationMatrixFromVector(turned, event.values);
+                }
+                done.countDown();
+            }
+
+            @Override
+            public void onAccuracyChanged(Sensor which, int accuracy) {
+            }
+        };
+        sensors.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI, new Handler(Looper.getMainLooper()));
+        try {
+            if (!done.await(2, TimeUnit.SECONDS)) {
+                return null;
+            }
+        } catch (InterruptedException exc) {
+            Thread.currentThread().interrupt();
+            return null;
+        } finally {
+            sensors.unregisterListener(listener);
+        }
+        synchronized (turned) {
+            boolean upright = Math.hypot(turned[2], turned[5]) > Math.hypot(turned[1], turned[4]);
+            double east = upright ? -turned[2] : turned[1];
+            double north = upright ? -turned[5] : turned[4];
+            float declination = new GeomagneticField((float) here.getLatitude(), (float) here.getLongitude(),
+                    (float) here.getAltitude(), System.currentTimeMillis()).getDeclination();
+            return (float) Math.toDegrees(Math.atan2(east, north)) + declination;
+        }
+    }
+
+    private static String rough(float meters) {
+        return "約" + (meters < 950 ? Math.max(1, Math.round(meters / 10f)) * 10 + "メートル"
+                : String.format(Locale.US, "%.1fキロ", meters / 1000f).replace(".0", ""));
     }
 
     /** "lat,lon" of the shop found last, or null. */

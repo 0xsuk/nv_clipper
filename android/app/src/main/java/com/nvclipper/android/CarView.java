@@ -24,7 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.function.IntConsumer;
 
-/** The car of the chosen engine. Slide it for the next engine, tap it for the list, double-tap it for sound on or off. */
+/** The car of the chosen engine. Slide it for the next engine, tap it for sound on or off, double-tap it for the list. */
 final class CarView extends View {
     private static final LruCache<String, Bitmap> CARS = new LruCache<>(30);
 

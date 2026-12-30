@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable;
 import android.text.SpannableString;
 import android.text.style.ImageSpan;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -44,6 +45,8 @@ final class Dash extends ViewGroup {
     final TextView link;
     final TextView think;
     private String thinkShown;
+    private Runnable oneTap;      // waits for a second one
+    private boolean secondTap;
     private final TextView name;
     private final TextView detail;
     private final TextView position;
@@ -65,8 +68,11 @@ final class Dash extends ViewGroup {
         gauge = new GaugeView(context);
         gauge.setContentDescription(context.getString(R.string.talk));
         View.OnTouchListener talk = HoldToTalk.attach(gauge, host::openVoice);
+        gauge.setOnClickListener(v -> tapped(host));
         gauge.setOnTouchListener((view, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                secondTap = oneTap != null;
+                forgetTap();
                 turning = !host.hasLiveRpm() && gauge.isOnScale(event.getX(), event.getY());
             }
             if (!turning) {
@@ -78,9 +84,9 @@ final class Dash extends ViewGroup {
             return true;
         });
         addView(gauge);
-        car = new CarView(context, host::stepEngine, host::toggleEngine);
+        car = new CarView(context, host::stepEngine, host::openEngines);
         car.setContentDescription(context.getString(R.string.engines));
-        car.setOnClickListener(v -> host.openEngines());
+        car.setOnClickListener(v -> host.toggleEngine());
         addView(car);
         clock = add("", Look.TEXT, Look.light(context));
         date = add("", Look.MUTED, Look.medium(context));
@@ -161,6 +167,29 @@ final class Dash extends ViewGroup {
         name.setAlpha(small ? 0 : on ? 1 : 0.55f);
         car.setLook(dark, on);
         car.show(kind.id);
+    }
+
+    /**
+     * One tap talks, two go between the split screen and NV Clipper alone. Only the short tap has to wait for a
+     * second one, and only with a monitor; holding the tachometer to talk starts as fast as ever.
+     */
+    private void tapped(Host host) {
+        if (secondTap) {
+            MonitorGuardService.toggleSplit();
+        } else if (MonitorGuardService.canArrange()) {
+            oneTap = () -> {
+                oneTap = null;
+                host.openVoice(VoiceActivity.MODE_TAP);
+            };
+            gauge.postDelayed(oneTap, ViewConfiguration.getDoubleTapTimeout());
+        } else {
+            host.openVoice(VoiceActivity.MODE_TAP);
+        }
+    }
+
+    private void forgetTap() {
+        gauge.removeCallbacks(oneTap);
+        oneTap = null;
     }
 
     /** The car's connection, and how much the assistant thinks behind a small lamp. */

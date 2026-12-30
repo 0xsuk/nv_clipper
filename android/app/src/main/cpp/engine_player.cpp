@@ -161,6 +161,14 @@ int EnginePlayer::render(int16_t *out, int capacity) {
     const double guess = std::clamp(gain >= 0 ? 0.3 + 7.0 * gain : 0.3 + 5.0 * gain, 0.02, 1.0);
     m_throttle += (guess - m_throttle) * (1 - std::exp(-dt / 0.08));
 
+    // The dyno keeps whatever direction the engine already turns in, and from a standstill that is backwards for
+    // most engines, which sounds quite different. So push it the way its starter motor would.
+    const double way = m_simulator->m_starterMotor.m_rotationSpeed < 0 ? -1 : 1;
+    if (m_engine->getOutputCrankshaft()->m_body.v_theta * way <= 0) {
+        for (int i = 0; i < m_engine->getCrankshaftCount(); ++i) {
+            m_engine->getCrankshaft(i)->m_body.v_theta = way * units::rpm(100);
+        }
+    }
     m_simulator->m_dyno.m_rotationSpeed = units::rpm(m_rpm);
     m_engine->setSpeedControl(m_throttle);
 

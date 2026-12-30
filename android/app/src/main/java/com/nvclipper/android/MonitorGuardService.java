@@ -77,6 +77,7 @@ public class MonitorGuardService extends AccessibilityService {
     private boolean clipperShown;      // or whatever else belongs on the left
     private static MonitorGuardService running;
     private static MonitorLayout layout;
+    private static MonitorLayout lastSplit;
     private WindowMover mover;
     private long lastKickMs;
     private WindowManager barWindowManager;
@@ -217,11 +218,32 @@ public class MonitorGuardService extends AccessibilityService {
 
     static void arrange(MonitorLayout wanted) {
         if (canArrange()) {
+            // Remembered when it is left, in whichever way
+            if (layout.panes.size() == 2 && layout.has(running.getPackageName()) && !layout.onPhone.contains(running.getPackageName())) {
+                lastSplit = layout;
+            }
             layout = wanted;
             running.clipperShown = false;
             running.startLaunching(0);
             running.markFront(wanted.panes.get(0));
         }
+    }
+
+    /** Between NV Clipper alone and the last split screen it was part of. */
+    static void toggleSplit() {
+        if (!canArrange()) {
+            return;
+        }
+        String clipper = running.getPackageName();
+        if (layout.panes.size() == 2) {
+            arrange(MonitorLayout.single(clipper));
+            return;
+        }
+        boolean usable = lastSplit != null;
+        for (String name : usable ? lastSplit.panes : Collections.<String>emptyList()) {
+            usable &= name.equals(clipper) || MonitorApps.allowed(running).contains(name);
+        }
+        arrange(usable ? lastSplit : MonitorLayout.single(clipper).with(running, NavListener.MAPS, "右"));
     }
 
     /** What the monitor shows, from left to right; empty without a monitor. */

@@ -67,4 +67,11 @@
     <string name="pay_paused">クリッパーのモニター操作とアプリ音量を止めています</string>
     <string name="pay_paused_detail">PayPay を閉じて30秒たつと、元に戻ります</string>
     <string name="pay_back_on">今すぐ戻す</string>
+    <string name="credit_left">OpenAI 残り 約%s</string>
+    <string name="credit_enter">OpenAI の残高を入れる</string>
+    <string name="credit_title">OpenAI の残高</string>
+    <string name="credit_explain">前回入れてから、クリッパーが使ったのは約%s。\nOpenAI のページで見た残高を入れると、使った分を引いて表示します。</string>
+    <string name="credit_hint">例: 4.85（ドル）</string>
+    <string name="credit_save">保存</string>
+    <string name="credit_open">OpenAI で見る</string>
 </resources>
