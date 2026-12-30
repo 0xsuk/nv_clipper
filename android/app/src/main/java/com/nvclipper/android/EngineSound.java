@@ -26,7 +26,8 @@ final class EngineSound {
     private static final String KEY_STRETCH = "stretch";
     private static final String KEY_BUFFER = "buffer_ms";
     /** Where the car's own red zone is assumed to start; the simulated engine reaches its redline there. */
-    static final int CAR_REDLINE = 7000;
+    /** Chosen, not measured: the DR17V has no tachometer. Its engine without turbo gives most power at 6,200. */
+    static final int CAR_REDLINE = 6500;
     static final int CAR_IDLE = 800;
 
     static final class Kind {

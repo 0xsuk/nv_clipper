@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
@@ -56,9 +57,12 @@ final class EngineList extends FrameLayout {
 
         LinearLayout top = new LinearLayout(context);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(Look.text(context, context.getString(R.string.engines), landscape ? 36 : 28, (dark ? Look.TEXT : Look.INK),
-                Typeface.create(Look.semiBold(context), Typeface.BOLD)),
-                new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        TextView title = Look.text(context, context.getString(R.string.engines), landscape ? 36 : 28, (dark ? Look.TEXT : Look.INK),
+                Typeface.create(Look.semiBold(context), Typeface.BOLD));
+        title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(12, landscape ? 36 : 28, 1, TypedValue.COMPLEX_UNIT_SP);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
         action(top, R.string.volume, v -> toggleVolume());
         power = action(top, R.string.engine_is_off, v -> host.onEngineChosen(EngineSound.isOn() ? null : EngineSound.shown(context)));
         action(top, R.string.close_mark, v -> close()).setContentDescription(context.getString(R.string.engine_close));

@@ -8,8 +8,8 @@ import android.view.View;
 
 /** A tachometer of thin lines around one big number, drawn straight onto the background. */
 public class GaugeView extends View {
-    static final float MAX_RPM = 8000f;
-    private static final float RED_FROM = 7000f;
+    static final float MAX_RPM = 7000f;
+    private static final float RED_FROM = EngineSound.CAR_REDLINE;
     private static final float START_DEG = 135f;      // clockwise from three o'clock
     private static final float SWEEP_DEG = 225f;
 
@@ -65,7 +65,7 @@ public class GaugeView extends View {
         float weight = dark ? 1 : 1.5f;      // thin dark lines drown in daylight
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.BUTT);
-        for (int i = 0; i <= 160; i++) {
+        for (int i = 0; i * 50 <= MAX_RPM; i++) {
             float value = i * 50;
             boolean major = i % 20 == 0;
             boolean middle = i % 10 == 0;
