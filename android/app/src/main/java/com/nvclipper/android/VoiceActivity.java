@@ -35,6 +35,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.Locale;
+import java.util.Arrays;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -53,9 +55,17 @@ public class VoiceActivity extends Activity {
     private static final int POLL_MS = 100;
     private static final int PAUSE_MS = 1200;
     private static final int NO_SPEECH_MS = 6000;
-    private static final int MAX_CLIP_MS = 10000;
+    private static final int MAX_CLIP_MS = 15000;
+    /** Less is a click or a cough */
+    private static final int MIN_VOICE_MS = 180;
+    private static final int WAIT_FOR_VOICE_MS = 4000;
     /** The user at arm's length peaks around 1500; with 1200 most of their recordings counted as silence */
     private static final int MIN_VOICE_LEVEL = 400;
+
+    private static final List<String> PLAYS = Arrays.asList("playlist", "song", "songs", PlayerButtons.SHUFFLE_ON);
+    /** 「アプリ開かなくていいから」「画面はそのままで」「音だけ」「裏で」 */
+    private static final Pattern ONLY_SOUND = Pattern.compile(
+            "(開|ひら)か(ない|なく|ず)|(出|だ)さ(ない|なく|ず)|表示し(ない|なく)|画面は?(その|この)まま|(音|曲|音楽)だけ(流|なが|で|鳴)|(裏|バックグラウンド)で");
 
     static final String EXTRA_MODE = "mode";
     /** Ends by itself after a pause in the speech */
@@ -78,6 +88,7 @@ public class VoiceActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private VoiceView view;
     private MediaRecorder recorder;
+    private SpeechEnd speechEnd;
     private File clip;
     private long startedMs;
     private long lastVoiceMs;
@@ -254,11 +265,15 @@ public class VoiceActivity extends Activity {
         startedMs = SystemClock.elapsedRealtime();
         quietest = Integer.MAX_VALUE;
         voicedPolls = 0;
+        speechEnd = isHold() ? null : new SpeechEnd(this, startedMs + TONE_MS);
         recorder.getMaxAmplitude();      // the first call only starts the measurement
         handler.postDelayed(this::checkLevel, POLL_MS);
     }
 
-    /** Ends the clip after a pause. "Quiet" is relative to the quietest moment so far, to allow for road noise. */
+    /**
+     * Ends the clip after a pause in the voice. Where SpeechEnd hears none, loudness decides: "quiet" is relative to
+     * the quietest moment so far.
+     */
     private void checkLevel() {
         if (recorder == null) {
             return;
@@ -282,10 +297,16 @@ public class VoiceActivity extends Activity {
             }
             return;
         }
-        boolean heard = voicedPolls >= 3;
-        if (heard && now - lastVoiceMs > PAUSE_MS || now - startedMs > MAX_CLIP_MS) {
+        boolean voice = speechEnd != null && speechEnd.isWorking() && speechEnd.voicedMs() >= MIN_VOICE_MS;
+        boolean working = speechEnd != null && speechEnd.isWorking();
+        boolean loud = (working ? speechEnd.loudTimes() : voicedPolls) >= 3;
+        long lastLoudMs = working ? speechEnd.lastLoudMs() : lastVoiceMs;
+        boolean waitForVoice = working && now - startedMs < WAIT_FOR_VOICE_MS;
+        boolean paused = voice ? now - speechEnd.lastVoiceMs() > PAUSE_MS
+                : loud && !waitForVoice && now - lastLoudMs > PAUSE_MS;
+        if (paused || now - startedMs > MAX_CLIP_MS) {
             send();
-        } else if (!heard && now - startedMs > NO_SPEECH_MS) {
+        } else if (!voice && !loud && now - startedMs > NO_SPEECH_MS) {
             stopRecording();
             sayAndClose("聞き取れませんでした");
         } else {
@@ -295,6 +316,10 @@ public class VoiceActivity extends Activity {
 
     private boolean stopRecording() {
         MonitorGuardService.showListening(false);
+        if (speechEnd != null) {
+            speechEnd.stop();
+            speechEnd = null;
+        }
         if (recorder == null) {
             return false;
         }
@@ -346,7 +371,9 @@ public class VoiceActivity extends Activity {
             view.showHeard(heard);
         });
         MusicAssistant.Reply reply = MusicAssistant.ask(this, heard);
-        side = reply.side;
+        // The assistant overlooks this now and then
+        side = PLAYS.contains(reply.kind) && ONLY_SOUND.matcher(heard).find() ? MonitorGuardService.HIDDEN : reply.side;
+        Log.i(TAG, "side " + side);
         Log.i(TAG, reply.kind + " " + reply.songs.size() + " x" + reply.count + " stops " + reply.stops.size() + " avoid " + reply.avoid);
         if (reply.kind.equals("layout")) {
             MonitorLayout wanted = MonitorLayout.parse(this, reply.target, reply.count);
@@ -366,7 +393,8 @@ public class VoiceActivity extends Activity {
                 return;
             }
         }
-        if (PlayerButtons.knows(reply.kind)) {      // before the reply, which may have to say that it failed
+        boolean mixes = reply.kind.equals(PlayerButtons.SHUFFLE_ON) && !reply.target.isEmpty();      // a playlist that has to start first
+        if (PlayerButtons.knows(reply.kind) && !mixes) {      // before the reply, which may have to say that it failed
             String refusal = PlayerButtons.set(this, reply.kind);
             if (refusal != null) {
                 handler.post(() -> sayAndClose(refusal));
@@ -427,7 +455,7 @@ public class VoiceActivity extends Activity {
         handler.post(() -> say(reply.say));
         String found = null;
         String trouble = null;
-        if (reply.kind.equals("playlist")) {
+        if (reply.kind.equals("playlist") || mixes) {
             String id = MusicAssistant.playlists(this).get(reply.target);
             found = id == null ? null : "list=" + Uri.encode(id);
             trouble = id == null ? "そのプレイリストは登録されていません" : null;
@@ -494,7 +522,7 @@ public class VoiceActivity extends Activity {
         MonitorGuardService.prepareSide(NavListener.MAPS, side);
         try {
             startActivity(intent, MonitorGuardService.optionsFor(NavListener.MAPS, display));
-            MonitorGuardService.afterSong(NavListener.MAPS);
+            MonitorGuardService.afterSong();
         } catch (ActivityNotFoundException exc) {
             Log.w(TAG, "no Maps", exc);
         }
@@ -618,6 +646,9 @@ public class VoiceActivity extends Activity {
         }
         if (playQuery != null) {
             play(playQuery);
+            if (command != null && command.kind.equals(PlayerButtons.SHUFFLE_ON)) {
+                PlayerButtons.shuffleSoon(getApplicationContext());
+            }
         } else if (command != null) {
             if (order != null && NavListener.end()) {
                 // Maps would ask whether to end the running guidance
@@ -738,6 +769,6 @@ public class VoiceActivity extends Activity {
         Display display = getWindowManager().getDefaultDisplay();
         MonitorGuardService.prepareSide(MUSIC, side);
         startActivity(intent, MonitorGuardService.optionsFor(MUSIC, display.getDisplayId()));
-        MonitorGuardService.afterSong(MUSIC);
+        MonitorGuardService.afterSong();
     }
 }

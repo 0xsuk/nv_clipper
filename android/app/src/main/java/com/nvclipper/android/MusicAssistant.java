@@ -70,12 +70,14 @@ final class MusicAssistant {
             + "操作を頼まれたときは短く1文。質問や会話には自然に2、3文で答え、" + LENGTH + "\n"
             + "kind は次のどれか。使わない項目は、target と side は空文字、numbers と stops と avoid は空、count は1にする。\n"
             + "side: マップか音楽を開く kind (map_show、nav_start、nav_stop、playlist、song、songs) で、画面の置き場所も一緒に言われたとき、左、右、全画面 のどれか。"
-            + "例:「右側のマップで会津若松市を表示して」は kind が map_show、target が 会津若松市、side が 右。言われなければ空文字。\n"
+            + "例:「右側のマップで会津若松市を表示して」は kind が map_show、target が 会津若松市、side が 右。言われなければ空文字。"
+            + "音楽を「アプリは開かなくていい」「画面はそのままで」「音だけ」「裏で」流す頼みなら、side は 出さない。例:「アプリ開かなくていいから星野源流して」は kind が song で side が 出さない。\n"
             + "playlist: 下の一覧のプレイリストを最初から流す。target は一覧の名前をそのまま写す。\n"
-            + "song: 1曲を探して流す。target は「歌手名 曲名」。カバーやライブ版などを頼まれたら、その言葉も付ける。雰囲気だけの頼みなら、合う実在の曲を1つ選ぶ。\n"
+            + "song: 1曲を探して流す。target は「歌手名 曲名」。カバーやライブ版などを頼まれたら、その言葉も付ける。歌手名だけ、雰囲気だけの頼みなら、合う実在の曲を1つ選んで曲名まで書く。\n"
             + "songs: find_songs の show で見た曲から選んで流す。numbers に曲の番号を流す順に入れる。最大50。\n"
             + "next: count 曲先へ進む。previous: count 曲前に流した曲へ戻る。restart: 今の曲を最初から。\n"
             + "loop_one: 今の曲だけを繰り返す。「ループして」「リピートして」とだけ言われたらこれ。loop_all: プレイリストや流している曲全部を繰り返す。loop_off: 繰り返しをやめる。\n"
+            + "shuffle_on: 混ぜて流す。「tmpをシャッフルして」のようにプレイリストを言われたら、target に下の一覧の名前をそのまま写す。言われなければ target は空文字で、今流しているものを混ぜる。shuffle_off: シャッフルをやめる。\n"
             + "like: 今流れている曲にいいねを付ける。「この曲いいね」「気に入った」もこれ。unlike: そのいいねを外す。いいねした曲を流す頼みではない。\n"
             + "pause: 止める。resume: 再開する。none: それ以外の全部。普通の会話や質問はこれで、say で答える。\n"
             + "volume_change: 音量を今から count % 上げる。下げるなら負の数。量を言われなければ10。"
@@ -83,7 +85,7 @@ final class MusicAssistant {
             + "音量の target は、音楽、マップ、ナビ(あなたの声)、エンジンのどれかを言われたらその名前、なければ空文字。\n"
             + "layout: モニターの画面に出すアプリと並びを変える。target は左から順に クリッパー、マップ、音楽 を + でつなぐ。1つなら全画面、2つなら左右に分割、3つは不可。"
             + "スマホ側に出すものは後ろに @スマホ を付けて最後に足す。例: クリッパー+マップ、マップ+音楽+クリッパー@スマホ。スマホのことだけ頼まれたら クリッパー@スマホ のように1つだけ書く。"
-            + "メーターやナビ画面はクリッパーのこと。左右を言われなければクリッパーを左にする。片方だけ替える頼みなら、今の並びのもう片方を残す。今の並びを聞かれただけなら kind は none にして say で答える。"
+            + "メーターやナビ画面はクリッパーのこと。クリッパーはいつも出しておく。「マップを出して」のように1つだけ頼まれたら クリッパー+マップ にし、全画面、だけ、クリッパーを消して などと言われたときだけクリッパーを外す。左右を言われなければクリッパーを左にする。片方だけ替える頼みなら、今の並びのもう片方を残す。今の並びを聞かれただけなら kind は none にして say で答える。"
             + "count は左の幅の%で、普通は50。左を広くなら65、狭くなら35。\n"
             + "app_close: アプリを終了する。app_restart: アプリを終了して開き直す。target は クリッパー、マップ、音楽 か追加のアプリのどれか1つ。"
             + "スマホで開き直す頼みなら マップ@スマホ のように書く。「マップを終了して」「閉じて」はこれで、「案内を終わりにして」だけなら nav_end、曲の頭出しは restart。スマホ本体の再起動はできない。\n"
@@ -490,7 +492,7 @@ final class MusicAssistant {
         JSONObject text = new JSONObject().put("type", "string");
         JSONObject number = new JSONObject().put("type", "integer");
         JSONArray kinds = new JSONArray(Arrays.asList(
-                "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume", "loop_one", "loop_all", "loop_off", "like", "unlike",
+                "playlist", "song", "songs", "next", "previous", "restart", "pause", "resume", "loop_one", "loop_all", "loop_off", "shuffle_on", "shuffle_off", "like", "unlike",
                 "volume_change", "volume_set", "layout", "app_close", "app_restart", "bluetooth_on", "bluetooth_off", "bluetooth_connect", "think", "nav_start", "nav_stop", "nav_end", "nav_info",
                 "map_show", "shop", "where", "look", "web", "drives", "engine_set", "engine_on", "engine_off", "speed_set", "speed_off", "theme", "output", "memory_set", "memory_get", "none"));
         return object(new JSONObject()
@@ -499,7 +501,7 @@ final class MusicAssistant {
                 .put("target", text)
                 .put("stops", new JSONObject().put("type", "array").put("items", text))
                 .put("side", new JSONObject().put("type", "string")
-                        .put("enum", new JSONArray(Arrays.asList("", "左", "右", "全画面"))))
+                        .put("enum", new JSONArray(Arrays.asList("", "左", "右", "全画面", MonitorGuardService.HIDDEN))))
                 .put("avoid", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string")
                         .put("enum", new JSONArray(Arrays.asList("highways", "tolls", "ferries")))))
                 .put("numbers", new JSONObject().put("type", "array").put("items", number))
@@ -749,9 +751,13 @@ final class MusicAssistant {
                     + URLEncoder.encode(song, "UTF-8")).getJSONArray("items");
             StringBuilder ids = new StringBuilder();
             for (int i = 0; i < items.length(); i++) {
-                ids.append(i == 0 ? "" : ",").append(items.getJSONObject(i).getJSONObject("id").getString("videoId"));
+                // For a bare artist's name the first result is their channel, in spite of type=video
+                String id = items.getJSONObject(i).getJSONObject("id").optString("videoId");
+                if (!id.isEmpty()) {
+                    ids.append(ids.length() == 0 ? "" : ",").append(id);
+                }
             }
-            if (items.length() == 0) {
+            if (ids.length() == 0) {
                 return null;
             }
             JSONArray videos = youTube(context, "videos?part=snippet,contentDetails,statistics&id=" + ids)

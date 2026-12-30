@@ -10,7 +10,7 @@ import android.util.Log;
 import java.util.function.Function;
 
 /**
- * The repeat and like buttons of YouTube Music. There are no commands for a certain state, only the buttons,
+ * The repeat, shuffle and like buttons of YouTube Music. There are no commands for a certain state, only the buttons,
  * and the name of each tells its present state. A button is pressed until the state is right.
  * Waits for the player, so not for the main thread.
  */
@@ -18,17 +18,21 @@ final class PlayerButtons {
     static final String LOOP_OFF = "loop_off";
     static final String LOOP_ALL = "loop_all";
     static final String LOOP_ONE = "loop_one";
+    static final String SHUFFLE_ON = "shuffle_on";
+    static final String SHUFFLE_OFF = "shuffle_off";
     static final String LIKE = "like";
     static final String UNLIKE = "unlike";
     private static final String TAG = "PlayerButtons";
     private static final int MOST_PRESSES = 4;
     private static final int SETTLE_MS = 700;
+    private static final int SLOWEST_MS = 4000;
+    private static final int START_MS = 5000;
 
     private PlayerButtons() {
     }
 
     static boolean knows(String kind) {
-        return kind.startsWith("loop_") || kind.equals(LIKE) || kind.equals(UNLIKE);
+        return kind.startsWith("loop_") || kind.startsWith("shuffle_") || kind.equals(LIKE) || kind.equals(UNLIKE);
     }
 
     /** Returns null when done, or what to say. */
@@ -36,7 +40,8 @@ final class PlayerButtons {
         if (!NavListener.isPermitted(context)) {
             return "通知を読む許可がありません";
         }
-        Function<String, String> stateOf = wanted.startsWith("loop_") ? PlayerButtons::loopState : PlayerButtons::likeState;
+        Function<String, String> stateOf = wanted.startsWith("loop_") ? PlayerButtons::loopState
+                : wanted.startsWith("shuffle_") ? PlayerButtons::shuffleState : PlayerButtons::likeState;
         String start = null;
         for (int i = 0; i <= MOST_PRESSES; i++) {
             MediaController player = player(context);
@@ -54,9 +59,28 @@ final class PlayerButtons {
             }
             start = start == null ? state : start;
             player.getTransportControls().sendCustomAction(button, button.getExtras());
-            SystemClock.sleep(SETTLE_MS);
+            long until = SystemClock.elapsedRealtime() + SLOWEST_MS;
+            do {      // shuffling a long list takes a while to show in the name
+                SystemClock.sleep(SETTLE_MS);
+                button = button(player(context), stateOf);
+            } while (SystemClock.elapsedRealtime() < until
+                    && (button == null || state.equals(stateOf.apply(String.valueOf(button.getName())))));
         }
         return wanted.equals(LOOP_ALL) ? "今の流し方だと、全部の繰り返しは選べません。1曲の繰り返しならできます" : "うまくできませんでした";
+    }
+
+    /** For a playlist that was opened just now: once it has started, mixes it and leaves its first song. */
+    static void shuffleSoon(Context context) {
+        new Thread(() -> {
+            SystemClock.sleep(START_MS);
+            String refusal = set(context, SHUFFLE_ON);
+            MediaController player = player(context);
+            if (refusal == null && player != null) {
+                player.getTransportControls().skipToNext();
+            } else {
+                Log.w(TAG, "not shuffled: " + refusal);
+            }
+        }, "shuffle").start();
     }
 
     private static MediaController player(Context context) {
@@ -91,6 +115,12 @@ final class PlayerButtons {
         return !text.contains("リピート") && !text.contains("repeat") ? null
                 : text.contains("オフ") || text.contains("off") ? LOOP_OFF
                 : text.contains("1") || text.contains("１") || text.contains("one") ? LOOP_ONE : LOOP_ALL;
+    }
+
+    private static String shuffleState(String name) {
+        String text = name.toLowerCase();
+        return !text.contains("シャッフル") && !text.contains("shuffle") ? null
+                : text.contains("オフ") || text.contains("off") ? SHUFFLE_OFF : SHUFFLE_ON;
     }
 
     /** Before: "高く評価". Afterwards the name says that it is liked, or offers to take it back. */

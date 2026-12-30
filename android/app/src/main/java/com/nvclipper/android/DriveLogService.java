@@ -78,7 +78,7 @@ public class DriveLogService extends Service {
     private void onLocation(Location location) {
         Places.saw(location);
         if (location.hasSpeed()) {
-            SpeedLight.onSpeed(location.getSpeed() * 3.6);
+            SpeedLight.onGpsSpeed(location.getSpeed() * 3.6);
         }
         if (location.getAccuracy() > WORST_ACCURACY_M) {
             return;

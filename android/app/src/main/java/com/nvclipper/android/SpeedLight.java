@@ -8,6 +8,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Shader;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.View;
 
 import java.io.File;
@@ -26,11 +27,13 @@ final class SpeedLight extends View {
     private static final float SHOWN_FROM = 3;          // km/h away from the chosen speed
     private static final float HIDDEN_BELOW = 2;        // less, so that it doesn't flicker at the border
     private static final float FULL_AT = 10;
+    private static final float ROLLING_FROM = 10;        // at a red light nobody has to be told to go faster
     private static final int SLOWER = 0x3D8BFF;
     private static final int FASTER = 0xFFB020;
 
     private static volatile double carSpeed;
     private static volatile long carAt = -FRESH_MS;
+    private static volatile long canAt = -FRESH_MS;
     private static volatile int wanted;                 // km/h, 0 when off
     private static volatile double speedWhenAsked = Double.NaN;
 
@@ -44,11 +47,20 @@ final class SpeedLight extends View {
 
     // --- the car ---
 
-    /**
-     * The GPS speed, about a second late. It will do until the car's own frame is known: compare a file of
-     * CanLog, and then call this for every such frame.
-     */
-    static void onSpeed(double kmh) {
+    /** From CAN: exact, ten times a second, and as high as the car's own meter shows it (3 to 4 % above the GPS). */
+    static void onCarSpeed(double kmh) {
+        canAt = SystemClock.elapsedRealtime();
+        onSpeed(kmh);
+    }
+
+    /** From the GPS, about a second late: only while the car itself is silent. */
+    static void onGpsSpeed(double kmh) {
+        if (SystemClock.elapsedRealtime() - canAt >= FRESH_MS) {
+            onSpeed(kmh);
+        }
+    }
+
+    private static void onSpeed(double kmh) {
         if (kmh <= FASTEST_KMH) {
             carSpeed = kmh;
             carAt = SystemClock.elapsedRealtime();
@@ -92,6 +104,7 @@ final class SpeedLight extends View {
             return "その速度には合わせられません";
         }
         wanted = speed;
+        Log.i("SpeedLight", "keep " + speed + ", now " + now(context));
         MonitorGuardService.showSpeedLight(true);
         return "時速" + speed + "キロに合わせます" + (Double.isNaN(now(context)) ? "。今は車の速度が読めません" : "");
     }
@@ -107,7 +120,7 @@ final class SpeedLight extends View {
     protected void onDraw(Canvas canvas) {
         postInvalidateDelayed(50);
         double speed = now(getContext());
-        float away = wanted == 0 || Double.isNaN(speed) ? 0 : (float) (speed - wanted);
+        float away = wanted == 0 || Double.isNaN(speed) || speed < ROLLING_FROM ? 0 : (float) (speed - wanted);
         lit = Math.abs(away) >= (lit ? HIDDEN_BELOW : SHOWN_FROM);
         // At the border already bright enough to be noticed
         float aim = lit ? Math.signum(away) * Math.min(1, 0.4f + 0.6f * (Math.abs(away) - HIDDEN_BELOW) / (FULL_AT - HIDDEN_BELOW)) : 0;

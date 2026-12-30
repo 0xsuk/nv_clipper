@@ -345,15 +345,21 @@ public class MonitorGuardService extends AccessibilityService {
         return bundle;
     }
 
-    /** Before opening an app whose place was named in the same request. */
+    /** The side for music that is only to be heard: its app has to open, but what was there comes back in front of it. */
+    static final String HIDDEN = "出さない";
+
+    /** Before opening an app; side is the place named in the same request, or empty. */
     static void prepareSide(String packageName, String side) {
-        if (canArrange() && !side.isEmpty()) {
-            layout = layout.with(running, packageName, side);
+        if (canArrange() && side.equals(HIDDEN)) {
+            MonitorLayout rest = layout.without(packageName);
+            layout = rest != null ? rest : MonitorLayout.single(running.getPackageName());
+        } else if (canArrange()) {
+            layout = side.isEmpty() ? layout.beside(running, packageName) : layout.with(running, packageName, side);
         }
     }
 
-    /** A song was opened: music gets the whole monitor, or its half, or a split screen without it comes back. */
-    static void afterSong(String packageName) {
+    /** A song or a map was opened: everything goes to the place that prepareSide gave it. */
+    static void afterSong() {
         if (!canArrange()) {
             return;
         }
@@ -361,7 +367,7 @@ public class MonitorGuardService extends AccessibilityService {
         boolean split = before.panes.size() == 2;
         running.handler.postDelayed(() -> {
             if (canArrange() && layout == before) {
-                arrange(split ? before : MonitorLayout.single(packageName));
+                arrange(before);
             }
         }, split ? 3000 : 1500);
     }

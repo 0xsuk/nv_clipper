@@ -140,6 +140,7 @@ public class MainActivity extends Activity {
             }
             if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
                 disconnectSerial(false);
+                askedForUsb = null;
                 setStatus("USB device detached.");
                 scanUsb();
             }
@@ -161,6 +162,42 @@ public class MainActivity extends Activity {
             mainHandler.postDelayed(this, 250);
         }
     };
+
+    /** A hub needs a moment, and the adapter may fail at first or fall silent when the ignition is turned. */
+    private final Runnable canKeeper = new Runnable() {
+        @Override
+        public void run() {
+            mainHandler.postDelayed(this, 2000);
+            if (onScreen == null || onScreen.get() != MainActivity.this || !uiActive && !EngineSound.isOn() && !MonitorGuardService.canArrange()) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (serialPort == null) {
+                if (!stayDisconnected && !UsbSerialProber.getDefaultProber().findAllDrivers(usbManager).isEmpty()) {
+                    scanUsb();
+                    connectByItself();
+                }
+            } else if (now - lastLineMs > SILENT_MS) {
+                lastLineMs = now;
+                UsbSerialPort port = serialPort;
+                Log.i("CanLink", "silent, opening the channel again");
+                new Thread(() -> {
+                    try {
+                        setupSlcan(port);
+                    } catch (IOException | RuntimeException exc) {
+                        Log.w("CanLink", "no answer", exc);
+                        mainHandler.post(() -> {
+                            if (serialPort == port) {
+                                disconnectSerial(false);
+                            }
+                        });
+                    }
+                }, "slcan-setup").start();
+            }
+        }
+    };
+    private static final int SILENT_MS = 6000;
+    private volatile long lastLineMs;
 
     private static boolean askedForPlace;
     private static boolean stayDisconnected;
@@ -200,6 +237,7 @@ public class MainActivity extends Activity {
         buildUi();
         registerUsbReceiver();
         scanUsb();
+        mainHandler.postDelayed(canKeeper, 2000);
         returnToMonitor(getIntent());
     }
 
@@ -794,7 +832,7 @@ public class MainActivity extends Activity {
         selectedEntry = null;
         if (previousName != null) {
             for (DeviceEntry entry : entries) {
-                if (entry.device.getDeviceName().equals(previousName)) {
+                if (entry.device.getDeviceName().equals(previousName) && entry.driver != null) {
                     selectedEntry = entry;
                     break;
                 }
@@ -933,6 +971,7 @@ public class MainActivity extends Activity {
             usbConnection = connection;
             serialPort = port;
             resetVehicleState();
+            lastLineMs = SystemClock.elapsedRealtime();
             setupSlcan(port);
             CanLog.start(this);
             startReaderThread(port, ++connectionGeneration);
@@ -941,6 +980,7 @@ public class MainActivity extends Activity {
             safeClose(port, connection);
             usbConnection = null;
             serialPort = null;
+            Log.w("CanLink", "connect failed", exc);
             setStatus("Connect failed: " + exc.getMessage());
         }
         renderUsbState();
@@ -1002,7 +1042,11 @@ public class MainActivity extends Activity {
         }
         CanFrame frame = parseSlcanFrame(rawLine.trim());
         if (frame != null) {
+            lastLineMs = SystemClock.elapsedRealtime();
             CanLog.onFrame(frame.id, frame.data);
+            if (frame.id == 0x314 && frame.data.length >= 3) {
+                SpeedLight.onCarSpeed((frame.data[1] << 8 | frame.data[2]) / 128.0);
+            }
         }
         if (frame == null || !isRelevantCanId(frame.id)) {
             return;

@@ -109,6 +109,22 @@ final class MonitorLayout {
         return new MonitorLayout(both, phone, panes.size() == 2 ? leftPercent : 50);
     }
 
+    /**
+     * For opening an app without a word about its place: NV Clipper stays, on the left. Music doesn't push the map away,
+     * and what the user arranged with this app in it stays as it is.
+     */
+    MonitorLayout beside(Context context, String packageName) {
+        String clipper = context.getPackageName();
+        if (has(packageName) || packageName.equals(packageOf(context, MUSIC))
+                && (panes.size() == 2 || panes.contains(packageOf(context, MAPS)) && NavListener.isGuiding())) {
+            return this;
+        }
+        if (onPhone.contains(clipper)) {
+            return new MonitorLayout(Collections.singletonList(packageName), onPhone, leftPercent);
+        }
+        return new MonitorLayout(Arrays.asList(clipper, packageName), onPhone, panes.size() == 2 ? leftPercent : 50);
+    }
+
     /** What is left when this app ends; null when the monitor would be empty. */
     MonitorLayout without(String packageName) {
         List<String> left = new ArrayList<>(panes);
