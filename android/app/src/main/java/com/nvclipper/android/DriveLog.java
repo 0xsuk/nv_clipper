@@ -21,6 +21,8 @@ final class DriveLog {
         long time;
         double latitude;
         double longitude;
+        /** m/s */
+        float speed;
     }
 
     static final class Song {
@@ -36,6 +38,8 @@ final class DriveLog {
         final List<Point> points = new ArrayList<>();
         final List<Song> songs = new ArrayList<>();
         float meters;
+        /** m/s */
+        float fastest;
     }
 
     static final class Writer {
@@ -113,6 +117,8 @@ final class DriveLog {
                     point.time = Long.parseLong(part[1]);
                     point.latitude = Double.parseDouble(part[2]);
                     point.longitude = Double.parseDouble(part[3]);
+                    point.speed = Float.parseFloat(part[4]);
+                    drive.fastest = Math.max(drive.fastest, point.speed);
                     if (!drive.points.isEmpty()) {
                         Point last = drive.points.get(drive.points.size() - 1);
                         Location.distanceBetween(last.latitude, last.longitude, point.latitude, point.longitude, step);

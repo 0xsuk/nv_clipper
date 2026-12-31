@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Where the car is, and the next shop on the road it is on (from OpenStreetMap). Call off the main thread. */
 final class Places {
-    private static final String[] SERVERS = {
+    static final String[] SERVERS = {
             "https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"};
     private static final int REACH_M = 12000;
     private static final long FRESH_MS = 20000;

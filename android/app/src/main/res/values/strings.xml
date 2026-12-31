@@ -53,6 +53,12 @@
     <string name="drives_none">まだ記録がありません。モニターをつないで走ると残ります</string>
     <string name="drive_running">走った道を記録中</string>
     <string name="drive_summary">%1$.1f km　%2$d 分　%3$d 曲</string>
+    <string name="drive_minutes">分</string>
+    <string name="drive_fastest">最高 km/h</string>
+    <string name="drive_slow">遅い</string>
+    <string name="drive_fast">速い</string>
+    <string name="drive_map_loading">地図を取得中</string>
+    <string name="drive_map_none">地図を取得できませんでした</string>
     <string name="drive_open_map">マップで見る</string>
     <string name="drive_delete">消す</string>
     <string name="drive_delete_ask">%1$s の記録を消しますか？</string>
